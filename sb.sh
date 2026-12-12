@@ -1,6 +1,6 @@
 #!/bin/sh
 #==============================================================================
-#  sb 协议面板  v3.0   ·   3/4 协议可选（Alpine 64MB 可跑 3 协议）
+#  sb 协议面板  v3.1   ·   3/4 协议可选（Alpine 64MB 可跑 3 协议）
 #  VLESS-XHTTP(Xray) + AnyTLS + Snell + Hysteria2(sing-box)
 #
 #  安装（一行，装完直接进面板）：
@@ -18,7 +18,7 @@
 #==============================================================================
 set -u
 
-SCRIPT_VER="3.0"
+SCRIPT_VER="3.1"
 SELF_URL="${SB_SELF_URL:-https://raw.githubusercontent.com/peter1629/sb/main/sb.sh}"
 
 if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then
@@ -719,7 +719,7 @@ do_install() {
     if [ "$PROTO" = 4 ]; then
         P_XHTTP="$_p"; P_ANYTLS=$((_p+1)); P_SNELL=$((_p+2)); P_HY2=$((_p+3)); _last=$P_HY2
     else
-        P_XHTTP=""; P_ANYTLS="$_p"; P_SNELL=$((_p+1)); P_HY2=$((_p+2)); _last=$P_HY2
+        P_XHTTP=""; P_SNELL="$_p"; P_ANYTLS=$((_p+1)); P_HY2=$((_p+2)); _last=$P_HY2
     fi
     if [ "$_last" -gt 65535 ]; then die "起始端口太靠后，${PROTO} 协议放不下"; fi
     [ -n "$SUBPORT_ARG" ] && SUB_PORT="$SUBPORT_ARG"
@@ -840,10 +840,17 @@ print_info() {
         printf '  %s[1] VLESS-XHTTP%s  tcp %s:%s\n' "$C_GRN" "$C_RESET" "$SERVER_IP" "$P_XHTTP"
         printf '      uuid %s   path /%s\n' "$UUID" "$XPATH"
     }
-    printf '  %s[%s] AnyTLS%s       tcp %s:%s\n' "$C_GRN" "$([ "$PROTO" = 4 ] && echo 2 || echo 1)" "$C_RESET" "$SERVER_IP" "$P_ANYTLS"
-    printf '      密码 %s   sni %s\n' "$ANY_PW" "$SNI"
-    printf '  %s[%s] Snell v%s%s    udp %s:%s\n' "$C_GRN" "$([ "$PROTO" = 4 ] && echo 3 || echo 2)" "$SNELL_VER" "$C_RESET" "$SERVER_IP" "$P_SNELL"
-    printf '      psk  %s   混淆 %s\n' "$SNELL_PSK" "$SNELL_OBFS"
+    if [ "$PROTO" = 4 ]; then
+        printf '  %s[2] AnyTLS%s       tcp %s:%s\n' "$C_GRN" "$C_RESET" "$SERVER_IP" "$P_ANYTLS"
+        printf '      密码 %s   sni %s\n' "$ANY_PW" "$SNI"
+        printf '  %s[3] Snell v%s%s    udp %s:%s\n' "$C_GRN" "$SNELL_VER" "$C_RESET" "$SERVER_IP" "$P_SNELL"
+        printf '      psk  %s   混淆 %s\n' "$SNELL_PSK" "$SNELL_OBFS"
+    else
+        printf '  %s[1] Snell v%s%s    udp %s:%s\n' "$C_GRN" "$SNELL_VER" "$C_RESET" "$SERVER_IP" "$P_SNELL"
+        printf '      psk  %s   混淆 %s\n' "$SNELL_PSK" "$SNELL_OBFS"
+        printf '  %s[2] AnyTLS%s       tcp %s:%s\n' "$C_GRN" "$C_RESET" "$SERVER_IP" "$P_ANYTLS"
+        printf '      密码 %s   sni %s\n' "$ANY_PW" "$SNI"
+    fi
     printf '  %s[%s] Hysteria2%s    udp %s:%s\n' "$C_GRN" "$([ "$PROTO" = 4 ] && echo 4 || echo 3)" "$C_RESET" "$SERVER_IP" "$P_HY2"
     printf '      密码 %s   混淆 salamander/%s\n' "$HY2_PW" "$HY2_OBFS_PW"
     ui_rule
@@ -970,8 +977,8 @@ BANNER
             printf '  %s节点%s xhttp %s · anytls %s · snell %s · hy2 %s · 订阅 %s\n' \
                 "$C_DIM" "$C_RESET" "$P_XHTTP" "$P_ANYTLS" "$P_SNELL" "$P_HY2" "$P_SUB"
         else
-            printf '  %s节点%s anytls %s · snell %s · hy2 %s · 订阅 %s  %s(3 协议)%s\n' \
-                "$C_DIM" "$C_RESET" "$P_ANYTLS" "$P_SNELL" "$P_HY2" "$P_SUB" "$C_DIM" "$C_RESET"
+            printf '  %s节点%s snell %s · anytls %s · hy2 %s · 订阅 %s  %s(3 协议)%s\n' \
+                "$C_DIM" "$C_RESET" "$P_SNELL" "$P_ANYTLS" "$P_HY2" "$P_SUB" "$C_DIM" "$C_RESET"
         fi
     else
         printf '  %s服务%s 未安装，选 %s[1]%s 开始\n' "$C_DIM" "$C_RESET" "$C_GRN" "$C_RESET"

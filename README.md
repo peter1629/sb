@@ -1,4 +1,4 @@
-# sb — 协议面板（3/4 协议可选，Alpine 64MB 可跑）
+# sb — 协议面板（3/4 协议可选，Alpine 64MB 可跑，v3.1）
 
 一条命令装完，装完直接进面板。**三协议** = AnyTLS + Snell + Hysteria2，只装 sing-box，64MB 机器直接跑；**四协议** = 再加 VLESS-XHTTP，多装一个 Xray。
 
@@ -26,7 +26,7 @@ sb install --port 3200 --proto 4     # 四协议，需要 Xray
 
 | 模式 | 节点端口 | 订阅 |
 |---|---|---|
-| 3 协议 | P(anytls) / P+1(snell) / P+2(hy2) | P-1 |
+| 3 协议 | P(snell) / P+1(anytls) / P+2(hy2) | P-1 |
 | 4 协议 | P(xhttp) / P+1(anytls) / P+2(snell) / P+3(hy2) | P-1 |
 
 订阅端口想换：`--sub-port 30000`；起始端口是 1 时前面没位置，会提示订阅关闭（只留文件）。
@@ -39,7 +39,7 @@ sb install --port 3200 --proto 4     # 四协议，需要 Xray
   系统 Alpine Linux v3.25    内存 64MB    模式 openrc
   内核 sing-box 1.14.9（3 协议，仅此一个内核）
   服务 sing-box ● 运行   订阅 ● 运行
-  节点 anytls 3200 · snell 3201 · hy2 3202 · 订阅 3199  (3 协议)
+  节点 snell 3200 · anytls 3201 · hy2 3202 · 订阅 3199  (3 协议)
   ────────────────────────────────────────────────
 
   【节点】
