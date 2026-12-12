@@ -1,6 +1,6 @@
 #!/bin/sh
 #==============================================================================
-#  sb 四协议面板  v2.2   ·   Alpine 64MB 起（无 swap）
+#  sb 四协议面板  v2.3   ·   Alpine 64MB 起（无 swap）
 #  VLESS-XHTTP(Xray) + AnyTLS + Snell + Hysteria2(sing-box)
 #
 #  安装（一行，装完直接进面板）：
@@ -18,7 +18,7 @@
 #==============================================================================
 set -u
 
-SCRIPT_VER="2.2"
+SCRIPT_VER="2.3"
 SELF_URL="${SB_SELF_URL:-https://raw.githubusercontent.com/peter1629/sb/main/sb.sh}"
 
 if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then
@@ -45,7 +45,7 @@ ENVF="$ETC/sb.env"
 DEF_PORT=20000
 DEF_SNI="www.bing.com"
 
-DRY=0; NO_SUB=0; SUB_FORCE=0; NEW_CERT=0; FORCE=0
+DRY=0; NO_SUB=0; SUB_FORCE=0; NEW_CERT=0; FORCE=0; NO_SWAP=0
 P_ARG=""; IP_ARG=""; SNI_ARG=""; SNELLVER_ARG=""; SNELL_OBFS_ARG=""; UUID_ARG=""
 
 # 状态默认值（load 时被 sb.env 覆盖）
@@ -101,7 +101,7 @@ mem_mb() {
 go_tune() {
     _m=$(mem_mb)
     _c=$(nproc 2>/dev/null || echo 1)
-    if   [ "$_m" -le 96 ];  then GOGC_V=20; GOMEM_V="12MiB"; GOMAX_V=1
+    if   [ "$_m" -le 96 ];  then GOGC_V=10; GOMEM_V="8MiB"; GOMAX_V=1
     elif [ "$_m" -le 192 ]; then GOGC_V=40; GOMEM_V="28MiB"; GOMAX_V="$_c"
     elif [ "$_m" -le 384 ]; then GOGC_V=70; GOMEM_V="64MiB"; GOMAX_V="$_c"
     else                         GOGC_V=100; GOMEM_V=""; GOMAX_V="$_c"
@@ -324,7 +324,7 @@ listen_addr() {
 write_xray_conf() {
     mkdir -p "$XRAY_ETC"
     _la=$(listen_addr)
-    if [ "$(mem_mb)" -le 192 ]; then _BS=32; else _BS=64; fi
+    if [ "$(mem_mb)" -le 96 ]; then _BS=16; elif [ "$(mem_mb)" -le 192 ]; then _BS=32; else _BS=64; fi
     cat > "$XRAY_ETC/config.json" <<EOF
 {
   "log": { "loglevel": "warning", "access": "none" },
@@ -534,6 +534,30 @@ svc_stop() { # $1=名字
     rm -f "$RUN/sb-$1.pid"
 }
 
+# 64MB 机器上两个内核同时驻留会触发 OOM，尝试开 256MB swapfile
+setup_swap() {
+    [ "$NO_SWAP" = 1 ] && return 0
+    [ "$(mem_mb)" -gt 96 ] && return 0
+    if swapon -s 2>/dev/null | grep -qv '^Filename'; then return 0; fi
+    _f=$(df -k / 2>/dev/null | awk 'NR==2{printf "%d", $4/1024}')
+    [ "${_f:-0}" -lt 512 ] && { warn "磁盘不足 512MB，跳过 swap"; return 0; }
+    if ! have mkswap || ! have swapon; then
+        have apk && apk add --no-cache util-linux-misc >/dev/null 2>&1
+    fi
+    have mkswap && have swapon || { warn "缺少 mkswap/swapon，跳过 swap"; return 0; }
+    msg "创建 256MB swapfile（64MB 双内核必需）"
+    dd if=/dev/zero of=/swapfile bs=1M count=256 2>/dev/null || { rm -f /swapfile; warn "swapfile 写入失败"; return 0; }
+    chmod 600 /swapfile
+    mkswap /swapfile >/dev/null 2>&1
+    if swapon /swapfile 2>/dev/null; then
+        ok "swap 已启用：$(swapon -s | tail -n1 | awk '{print int($3/1024)"MB"}')"
+        grep -q '^/swapfile' "$ROOT/etc/fstab" 2>/dev/null || echo '/swapfile none swap sw 0 0' >> "$ROOT/etc/fstab"
+    else
+        rm -f /swapfile
+        warn "当前环境不允许 swapon（容器/OpenVZ）：只能单内核运行，见 sb lite"
+    fi
+}
+
 # 清掉旧版本/异常退出留下的同配置进程（pid 文件丢失时也能收拾干净）
 kill_orphans() {
     for _pat in "$BOX_ETC/config.json" "$XRAY_ETC/config.json" "$SUB"; do
@@ -734,6 +758,7 @@ do_install() {
             && msg "已安装命令: sb（sb info / sb res / sb del）"
     fi
 
+    setup_swap
     stop_all
     start_all
     enable_boot
@@ -745,7 +770,11 @@ do_install() {
         svc_alive "$_s" || { _bad=1; warn "$_s 没起来，日志末尾："; tail -n 5 "$LOG/$_s.log" 2>/dev/null | sed 's/^/    /'; }
     done
     [ "$SUB_ON" = 1 ] && ! svc_alive sub && { _bad=1; warn "订阅服务没起来，日志末尾："; tail -n 5 "$LOG/sub.log" 2>/dev/null | sed 's/^/    /'; }
-    [ "$_bad" = 0 ] && ok "三个服务都在运行（sb st 可复查）"
+    if [ "$_bad" = 0 ]; then
+        ok "三个服务都在运行（sb st 可复查）"
+    elif [ "$(mem_mb)" -le 96 ] && ! svc_alive sing-box; then
+        warn "64MB 内存放不下两个内核：可 sb lite（只跑 anytls/snell/hy2）或 sb swap（建 swapfile）"
+    fi
 }
 
 #------------------------------------------------------------------------------
@@ -890,6 +919,7 @@ ui_menu() {
     printf '    %s[9]%s 升级内核             %s[10]%s 检查配置\n' "$C_GRN" "$C_RESET" "$C_GRN" "$C_RESET"
     printf '    %s[11]%s 更新脚本            %s[12]%s 卸载\n' "$C_GRN" "$C_RESET" "$C_RED" "$C_RESET"
     printf '    %s[13]%s 诊断信息（装不上时看这个）\n' "$C_GRN" "$C_RESET"
+    printf '    %s[14]%s 单内核模式（64MB 救急）\n' "$C_GRN" "$C_RESET"
     printf '\n    %s[0]%s 退出\n' "$C_YEL" "$C_RESET"
 }
 
@@ -1041,6 +1071,18 @@ p_uninstall() {
     esac
 }
 
+p_lite() {
+    [ -f "$ENVF" ] || { warn "还没安装，先选 [1]"; return 0; }
+    load_state
+    echo
+    svc_stop xray
+    svc_start sing-box
+    [ "$SUB_ON" = 1 ] && svc_start sub
+    ok "已切到单内核：anytls / snell / hy2（xhttp 暂停）"
+    printf '  恢复四协议：sb full\n'
+    do_status
+}
+
 p_diag() {
     echo
     printf '  %s系统%s %s\n' "$C_DIM" "$C_RESET" "$(. /etc/os-release 2>/dev/null; printf '%s' "${PRETTY_NAME:-unknown}")"
@@ -1069,7 +1111,7 @@ panel() {
     while :; do
         ui_header
         ui_menu
-        printf '\n  请输入选项 [0-13]: '
+        printf '\n  请输入选项 [0-14]: '
         read -r _c || exit 0
         case "$_c" in
             1)  p_install "起始端口" ;;
@@ -1085,8 +1127,9 @@ panel() {
             11) p_update ;;
             12) p_uninstall ;;
             13) p_diag ;;
+            14) p_lite ;;
             0)  printf '\n  已退出\n'; exit 0 ;;
-            *)  warn "无效输入，请输入 0-13" ;;
+            *)  warn "无效输入，请输入 0-14" ;;
         esac
         printf '\n  按回车返回主菜单...'
         read -r _x || exit 0
@@ -1114,6 +1157,7 @@ while [ $# -gt 0 ]; do
         --no-sub)    NO_SUB=1; shift ;;
         --sub)       SUB_FORCE=1; shift ;;
         --new-cert)  NEW_CERT=1; shift ;;
+        --no-swap)   NO_SWAP=1; shift ;;
         --dry-run)   DRY=1; shift ;;
         [0-9]*)      P_ARG="$1"; shift ;;
         -h|--help)   usage; exit 0 ;;
@@ -1132,6 +1176,10 @@ case "$cmd" in
     stop)      load_state; stop_all; msg stopped ;;
     st|status) load_state; do_status ;;
     check)     p_check ;;
+    lite)      load_state; svc_stop xray; svc_start sing-box; [ "$SUB_ON" = 1 ] && svc_start sub; ok "已切到单内核（anytls/snell/hy2）"; do_status ;;
+    full)      load_state; start_all; do_status ;;
+    xhttp)     load_state; svc_stop sing-box; svc_start xray; ok "已切到单内核：仅 xhttp"; do_status ;;
+    swap)      setup_swap; swapon -s 2>/dev/null | tail -n2 ;;
     diag)      p_diag ;;
     update)    p_update ;;
     ups|upgrade)

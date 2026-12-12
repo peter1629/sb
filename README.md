@@ -1,4 +1,4 @@
-# sb — 四协议面板（Alpine 64MB 起，v2.2）
+# sb — 四协议面板（Alpine 64MB 起，v2.3）
 
 一条命令装完 **VLESS-XHTTP + AnyTLS + Snell + Hysteria2**，装完直接进面板：装/看/改端口/重启/日志/升级/卸载都在菜单里。
 
@@ -100,6 +100,7 @@ sb --dry-run      # 只生成并校验配置，不动服务
 - 运行：常驻匿名内存 sing-box ≈ 9MB、Xray ≈ 6MB，其余是可回收的文件页
 - 自动调参（按 `MemTotal`）：≤96MB → `GOGC=20 GOMEMLIMIT=12MiB GOMAXPROCS=1`，Xray `bufferSize=32`；≤192MB → `GOGC=40 / 28MiB / bufferSize=32`；更大则放宽
 - 安装临时文件放 `/usr/local/bin/.dl`（同盘），不再写 `/tmp`——小内存机器的 `/tmp` 常是 tmpfs
+- 64MB 双内核跑不动时的三条路：`sb swap`（建 256MB swapfile，KVM 可用、容器会被拒）→ `sb full`；或 `sb lite`（只跑 anytls/snell/hy2）；或 `sb xhttp`（只跑 xhttp）。面板 `[14]` 等于 `sb lite`
 
 ## Alpine 上踩过的坑（v2.1~v2.2 已修）
 
