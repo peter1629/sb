@@ -1,6 +1,6 @@
 #!/bin/sh
 #==============================================================================
-#  sb 协议面板  v3.5   ·   3/4 协议可选（Alpine 64MB 可跑 3 协议）
+#  sb 协议面板  v3.6   ·   3/4 协议可选（Alpine 64MB 可跑 3 协议）
 #  VLESS-XHTTP(Xray) + AnyTLS + Snell + Hysteria2(sing-box)
 #
 #  安装（一行，装完直接进面板）：
@@ -18,7 +18,7 @@
 #==============================================================================
 set -u
 
-SCRIPT_VER="3.5"
+SCRIPT_VER="3.6"
 SELF_URL="${SB_SELF_URL:-https://raw.githubusercontent.com/peter1629/sb/main/sb.sh}"
 
 if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then
@@ -51,7 +51,7 @@ P_ARG=""; IP_ARG=""; SNI_ARG=""; SNELLVER_ARG=""; SNELL_OBFS_ARG=""; UUID_ARG=""
 # 状态默认值（load 时被 sb.env 覆盖）
 P_XHTTP=""; P_ANYTLS=""; P_SNELL=""; P_HY2=""; P_SUB=""
 UUID=""; XPATH=""; ANY_PW=""; HY2_PW=""; SNELL_PSK=""; SNI=""; SERVER_IP=""
-TOKEN=""; SNELL_VER=6; SNELL_CV=6; SNELL_OBFS="http"; SUB_ON=1; PROTO=4; SUB_PORT=0
+TOKEN=""; BASE_PORT=""; SNELL_VER=6; SNELL_CV=6; SNELL_OBFS="http"; SUB_ON=1; PROTO=4; SUB_PORT=0
 HY2_OBFS_PW=""; XPAD="100-1000"
 
 msg()  { printf '%s[信息]%s %s\n' "$C_CYAN" "$C_RESET" "$*"; }
@@ -282,6 +282,7 @@ SNELL_OBFS=$SNELL_OBFS
 SUB_ON=$SUB_ON
 PROTO=$PROTO
 SUB_PORT=$SUB_PORT
+BASE_PORT=$BASE_PORT
 HY2_OBFS_PW=$HY2_OBFS_PW
 SB_VER=$SB_VER
 XR_VER=$XR_VER
@@ -757,7 +758,7 @@ do_install() {
     mkdir -p "$ETC" "$LOG" "$RUN" "$SUB" "$TLS"
 
     # 端口
-    _p="${P_ARG:-${P_XHTTP:-$DEF_PORT}}"
+    _p="${P_ARG:-${BASE_PORT:-${P_XHTTP:-${P_ANYTLS:-$DEF_PORT}}}}"
     case "$_p" in ''|*[!0-9]*) die "端口必须是数字: $_p" ;; esac
     if [ "$_p" -lt 1 ] || [ "$_p" -gt 65530 ]; then die "端口范围 1-65530: $_p"; fi
     if [ "$PROTO" = 4 ]; then
@@ -783,6 +784,8 @@ do_install() {
             SUB_ON=0
         fi
     fi
+
+    BASE_PORT="$_p"
 
     # 密钥：已有就保留
     UUID="${UUID_ARG:-${UUID:-$(rand_uuid)}}"

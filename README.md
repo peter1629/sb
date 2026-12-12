@@ -1,4 +1,4 @@
-# sb — 协议面板（3/4 协议可选，Alpine 64MB 可跑，v3.5）
+# sb — 协议面板（3/4 协议可选，Alpine 64MB 可跑，v3.6）
 
 一条命令装完，装完直接进面板。**三协议** = AnyTLS + Snell + Hysteria2，只装 sing-box，64MB 机器直接跑；**四协议** = 再加 VLESS-XHTTP，多装一个 Xray。
 
@@ -28,6 +28,8 @@ sb install --port 3200 --proto 4     # 四协议，需要 Xray
 |---|---|---|
 | 3 协议 | P(snell) / P+1(anytls) / P+2(hy2) | P-1 |
 | 4 协议 | P(xhttp) / P+1(anytls) / P+2(snell) / P+3(hy2) | P-1 |
+
+切换协议数（3↔4）会沿用你第一次填的起始端口（状态里的 `BASE_PORT`），不会跳回 20000。
 
 订阅端口想换：`--sub-port 30000`；起始端口是 1 时前面没位置，会提示订阅关闭（只留文件）。
 
