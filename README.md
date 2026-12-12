@@ -1,4 +1,4 @@
-# sb — 协议面板（3/4 协议可选，Alpine 64MB 可跑，v3.13）
+# sb — 协议面板（3/4 协议可选，Alpine 64MB 可跑，v3.14）
 
 一条命令装完，装完直接进面板。**三协议** = AnyTLS + Snell + Hysteria2，只装 sing-box，64MB 机器直接跑；**四协议** = 再加 VLESS-XHTTP，多装一个 Xray。
 
@@ -26,7 +26,7 @@ sb install --port 3200 --proto 4     # 四协议，需要 Xray
 
 | 模式 | 节点端口 | 订阅 |
 |---|---|---|
-| 3 协议 | P(snell) / P+1(anytls) / P+2(hy2) | P-1 |
+| 3 协议 | P(VLESS-REALITY) / P+1(anytls) / P+2(hy2) | P-1 |
 | 4 协议 | P(xhttp) / P+1(anytls) / P+2(snell) / P+3(hy2) | P-1 |
 
 切换协议数（3↔4）会沿用你第一次填的起始端口（状态里的 `BASE_PORT`），不会跳回 20000。
@@ -70,7 +70,8 @@ sb --dry-run      # 只生成并校验配置，不动服务
 - **内存**：≤96MB → `GOGC=10 GOMEMLIMIT=8MiB GOMAXPROCS=1`，Xray `bufferSize=16`、`connIdle=120`；≤192MB → `40 / 28MiB / bufferSize=32`
 - **sing-box**：DNS 走 1.1.1.1 + 223.5.5.5（`prefer_ipv4`），`route.default_domain_resolver` 必填，sniff + hijack-dns
 - **AnyTLS**：协议自带 padding，TLS 自签
-- **Snell**：默认 **v6**（`version=6` + `mode=default` 流量整形，无 obfs，客户端填 `version=6`）；老客户端用 `--snell-ver 5` 退回 v5（`obfs=http`，客户端填 `version=4`）
+- **VLESS-REALITY**（三协议首位）：sing-box 原生 REALITY，握手站点默认 `www.apple.com`，安装时会探测服务器能否访问该 SNI，不通会提示换 `--sni`；密钥/短 ID 自动生成
+- **Snell**（仅四协议）：默认 **v6**（`version=6` + `mode=default` 流量整形，无 obfs，客户端填 `version=6`）；老客户端用 `--snell-ver 5` 退回 v5（`obfs=http`，客户端填 `version=4`）
 - **Hysteria2**：`obfs: salamander` + 独立密码，`ignore_client_bandwidth`，masquerade 走 bing
 - **XHTTP**：`xPaddingBytes=100-1000` + 随机 path，明文（配 CDN 直接可用）
 - **服务**：脚本按 pidfile 自管进程（TERM→3s→KILL），openrc 只有一个开机项 `sb`；启动前清理同配置残留进程

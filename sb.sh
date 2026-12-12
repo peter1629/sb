@@ -1,6 +1,6 @@
 #!/bin/sh
 #==============================================================================
-#  sb 协议面板  v3.13  ·   3/4 协议可选（Alpine 64MB 可跑 3 协议）
+#  sb 协议面板  v3.14  ·   3/4 协议可选（Alpine 64MB 可跑 3 协议）
 #  VLESS-XHTTP(Xray) + AnyTLS + Snell + Hysteria2(sing-box)
 #
 #  安装（一行，装完直接进面板）：
@@ -18,7 +18,7 @@
 #==============================================================================
 set -u
 
-SCRIPT_VER="3.13"
+SCRIPT_VER="3.14"
 SELF_URL="${SB_SELF_URL:-https://raw.githubusercontent.com/peter1629/sb/main/sb.sh}"
 
 if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then
@@ -43,15 +43,15 @@ SUB="$ETC/sub"
 TLS="$ETC/tls"
 ENVF="$ETC/sb.env"
 DEF_PORT=20000
-DEF_SNI="www.bing.com"
+DEF_SNI="www.apple.com"
 
 DRY=0; NO_SUB=0; NEW_CERT=0; FORCE=0; PROTO_ARG=""
 P_ARG=""; IP_ARG=""; SNI_ARG=""; SNELLVER_ARG=""; SNELL_OBFS_ARG=""; UUID_ARG=""; SUBPORT_ARG=""
 
 # 状态默认值（load 时被 sb.env 覆盖）
-P_XHTTP=""; P_ANYTLS=""; P_SNELL=""; P_HY2=""; P_SUB=""
+P_XHTTP=""; P_VLESS=""; P_ANYTLS=""; P_SNELL=""; P_HY2=""; P_SUB=""
 UUID=""; XPATH=""; ANY_PW=""; HY2_PW=""; SNELL_PSK=""; SNI=""; SERVER_IP=""
-TOKEN=""; BASE_PORT=""; SUBMODE=""; SUB_WHY=""; SNELL_VER=6; SNELL_CV=6; SNELL_OBFS="http"; SUB_ON=1; PROTO=4; SUB_PORT=0
+TOKEN=""; BASE_PORT=""; SUBMODE=""; SUB_WHY=""; REALITY_PRIV=""; REALITY_PUB=""; REALITY_SID=""; SNELL_VER=6; SNELL_CV=6; SNELL_OBFS="http"; SUB_ON=1; PROTO=4; SUB_PORT=0
 HY2_OBFS_PW=""; XPAD="100-1000"
 
 msg()  { printf '%s[信息]%s %s\n' "$C_CYAN" "$C_RESET" "$*"; }
@@ -313,6 +313,7 @@ save_state() {
     cat > "$ENVF" <<EOF
 # sb 状态文件，删除后重装会换新密钥
 P_XHTTP=$P_XHTTP
+P_VLESS=$P_VLESS
 P_ANYTLS=$P_ANYTLS
 P_SNELL=$P_SNELL
 P_HY2=$P_HY2
@@ -334,6 +335,9 @@ HY2_OBFS_PW=$HY2_OBFS_PW
 SB_VER=$SB_VER
 XR_VER=$XR_VER
 SNI=$SNI
+REALITY_PRIV=$REALITY_PRIV
+REALITY_PUB=$REALITY_PUB
+REALITY_SID=$REALITY_SID
 SERVER_IP=$SERVER_IP
 TOKEN=$TOKEN
 EOF
@@ -422,14 +426,50 @@ EOF
 write_box_conf() {
     mkdir -p "$BOX_ETC"
     _la=$(listen_addr)
-    if [ "$SNELL_VER" = 6 ]; then
-        _snell="\"version\": 6, \"mode\": \"default\""
-        SNELL_CV=6
-        SNELL_OBFS="none"
+
+    if [ "$PROTO" = 3 ]; then
+        _vless_in="    {
+      \"type\": \"vless\",
+      \"tag\": \"vless-in\",
+      \"listen\": \"$_la\",
+      \"listen_port\": $P_VLESS,
+      \"users\": [ { \"name\": \"u1\", \"uuid\": \"$UUID\" } ],
+      \"tls\": {
+        \"enabled\": true,
+        \"server_name\": \"$SNI\",
+        \"reality\": {
+          \"enabled\": true,
+          \"handshake\": { \"server\": \"$SNI\", \"server_port\": 443 },
+          \"private_key\": \"$REALITY_PRIV\",
+          \"short_id\": [ \"$REALITY_SID\" ]
+        }
+      }
+    },"
     else
-        _snell="\"version\": 5, \"obfs_mode\": \"$SNELL_OBFS\""
-        SNELL_CV=4
+        _vless_in=""
     fi
+
+    if [ "$PROTO" = 4 ]; then
+        if [ "$SNELL_VER" = 6 ]; then
+            _snell="\"version\": 6, \"mode\": \"default\""
+            SNELL_CV=6
+            SNELL_OBFS="none"
+        else
+            _snell="\"version\": 5, \"obfs_mode\": \"$SNELL_OBFS\""
+            SNELL_CV=4
+        fi
+        _snell_in="    {
+      \"type\": \"snell\",
+      \"tag\": \"snell-in\",
+      \"listen\": \"$_la\",
+      \"listen_port\": $P_SNELL,
+      $_snell,
+      \"psk\": \"$SNELL_PSK\"
+    },"
+    else
+        _snell_in=""
+    fi
+
     cat > "$BOX_ETC/config.json" <<EOF
 {
   "log": { "level": "warn", "timestamp": true },
@@ -442,6 +482,7 @@ write_box_conf() {
     "strategy": "prefer_ipv4"
   },
   "inbounds": [
+$_vless_in
     {
       "type": "anytls",
       "tag": "anytls-in",
@@ -455,14 +496,7 @@ write_box_conf() {
         "key_path": "$TLS/key.pem"
       }
     },
-    {
-      "type": "snell",
-      "tag": "snell-in",
-      "listen": "$_la",
-      "listen_port": $P_SNELL,
-      $_snell,
-      "psk": "$SNELL_PSK"
-    },
+$_snell_in
     {
       "type": "hysteria2",
       "tag": "hy2-in",
@@ -695,41 +729,45 @@ build_subs() {
         _sobs_m=", udp: true"
     fi
 
-    if [ "$PROTO" = 4 ]; then
-        cat > "$_d/links.txt" <<EOF
-vless://$UUID@$SERVER_IP:$P_XHTTP?encryption=none&security=none&type=xhttp&path=$_xp&mode=auto#$APP-xhttp
-anytls://$ANY_PW@$SERVER_IP:$P_ANYTLS?security=tls&sni=$SNI&allowInsecure=1#$APP-anytls
-hysteria2://$HY2_PW@$SERVER_IP:$P_HY2?sni=$SNI&insecure=1&obfs=salamander&obfs-password=$HY2_OBFS_PW#$APP-hy2
-EOF
-    else
-        cat > "$_d/links.txt" <<EOF
-anytls://$ANY_PW@$SERVER_IP:$P_ANYTLS?security=tls&sni=$SNI&allowInsecure=1#$APP-anytls
-hysteria2://$HY2_PW@$SERVER_IP:$P_HY2?sni=$SNI&insecure=1&obfs=salamander&obfs-password=$HY2_OBFS_PW#$APP-hy2
-EOF
-    fi
-    cat >> "$_d/links.txt" <<EOF
-
-# Snell 无标准 URI，客户端里手动加（Surge/Stash 写法）
-# $APP-snell = snell, $SERVER_IP, $P_SNELL, psk=$SNELL_PSK, version=$SNELL_CV${_sobs:+, $_sobs}, tfo=true
-EOF
-
-    grep '://' "$_d/links.txt" | b64 > "$_d/v2ray.txt"
-
+    # 节点列表（顺序 = 故障切换顺序）
     _px=""
+    _links=""
     if [ "$PROTO" = 4 ]; then
         _px="  - {name: $APP-xhttp, type: vless, server: $SERVER_IP, port: $P_XHTTP, uuid: $UUID, network: xhttp, tls: false, udp: true, xhttp-opts: {path: \"/$XPATH\", mode: auto}}
 "
+        _links="vless://$UUID@$SERVER_IP:$P_XHTTP?encryption=none&security=none&type=xhttp&path=$_xp&mode=auto#$APP-xhttp
+"
+        _px="${_px}  - {name: $APP-snell, type: snell, server: $SERVER_IP, port: $P_SNELL, psk: \"$SNELL_PSK\", version: $SNELL_CV$_sobs_m}
+"
+    else
+        _px="  - {name: $APP-reality, type: vless, server: $SERVER_IP, port: $P_VLESS, uuid: $UUID, network: tcp, tls: true, servername: $SNI, reality-opts: {public-key: \"$REALITY_PUB\", short-id: \"$REALITY_SID\"}, client-fingerprint: chrome, udp: true}
+"
+        _links="vless://$UUID@$SERVER_IP:$P_VLESS?encryption=none&security=reality&sni=$SNI&fp=chrome&pbk=$REALITY_PUB&sid=$REALITY_SID&type=tcp&headerType=none#$APP-reality
+"
     fi
-    _px="${_px}  - {name: $APP-snell, type: snell, server: $SERVER_IP, port: $P_SNELL, psk: \"$SNELL_PSK\", version: $SNELL_CV$_sobs_m}
-  - {name: $APP-anytls, type: anytls, server: $SERVER_IP, port: $P_ANYTLS, password: \"$ANY_PW\", sni: $SNI, skip-cert-verify: true, udp: true}
+    _px="${_px}  - {name: $APP-anytls, type: anytls, server: $SERVER_IP, port: $P_ANYTLS, password: \"$ANY_PW\", sni: $SNI, skip-cert-verify: true, udp: true}
   - {name: $APP-hy2, type: hysteria2, server: $SERVER_IP, port: $P_HY2, password: \"$HY2_PW\", sni: $SNI, skip-cert-verify: true, obfs: salamander, obfs-password: \"$HY2_OBFS_PW\"}"
+    _links="${_links}anytls://$ANY_PW@$SERVER_IP:$P_ANYTLS?security=tls&sni=$SNI&allowInsecure=1#$APP-anytls
+hysteria2://$HY2_PW@$SERVER_IP:$P_HY2?sni=$SNI&insecure=1&obfs=salamander&obfs-password=$HY2_OBFS_PW#$APP-hy2"
 
-    _gname="🛡️故障切换"
+    {
+        printf '%s\n\n' "$_links"
+        echo "# Snell 无标准 URI（仅 4 协议模式），Surge/Stash 手动添加："
+        if [ "$PROTO" = 4 ]; then
+            echo "# $APP-snell = snell, $SERVER_IP, $P_SNELL, psk=$SNELL_PSK, version=$SNELL_CV${_sobs:+, $_sobs}, tfo=true"
+        else
+            echo "# （3 协议模式没有 snell，首位是 VLESS-REALITY）"
+        fi
+    } > "$_d/links.txt"
+
+    grep '://' "$_d/links.txt" | b64 > "$_d/v2ray.txt"
+
     if [ "$PROTO" = 4 ]; then
         _gpx="[$APP-xhttp, $APP-snell, $APP-anytls, $APP-hy2]"
     else
-        _gpx="[$APP-snell, $APP-anytls, $APP-hy2]"
+        _gpx="[$APP-reality, $APP-anytls, $APP-hy2]"
     fi
+    _gname="🛡️故障切换"
 
     cat > "$_d/mihomo.yaml" <<EOF
 # mihomo / Clash.Meta 节点片段（${PROTO} 协议）
@@ -796,8 +834,6 @@ EOF
   "outbounds": [
     { "type": "anytls", "tag": "$APP-anytls", "server": "$SERVER_IP", "server_port": $P_ANYTLS,
       "password": "$ANY_PW", "tls": { "enabled": true, "server_name": "$SNI", "insecure": true } },
-    { "type": "snell", "tag": "$APP-snell", "server": "$SERVER_IP", "server_port": $P_SNELL,
-      "psk": "$SNELL_PSK", "version": $SNELL_VER, "obfs_mode": "$SNELL_OBFS" },
     { "type": "hysteria2", "tag": "$APP-hy2", "server": "$SERVER_IP", "server_port": $P_HY2,
       "password": "$HY2_PW", "obfs": { "type": "salamander", "password": "$HY2_OBFS_PW" },
       "tls": { "enabled": true, "server_name": "$SNI", "insecure": true } }
@@ -810,14 +846,18 @@ EOF
 $APP-snell = snell, $SERVER_IP, $P_SNELL, psk=$SNELL_PSK, version=$SNELL_CV${_sobs:+, $_sobs}, tfo=true
 EOF
 
-    cat > "$_d/info.txt" <<EOF
-IP       : $SERVER_IP
-协议数    : $PROTO
-anytls   : $P_ANYTLS  pw=$ANY_PW  sni=$SNI (自签)
-snell    : $P_SNELL  psk=$SNELL_PSK  v$SNELL_VER
-hy2      : $P_HY2  pw=$HY2_PW  sni=$SNI (自签) obfs=salamander/$HY2_OBFS_PW
-EOF
-    [ "$PROTO" = 4 ] && echo "xhttp    : $P_XHTTP  uuid=$UUID  path=/$XPATH  (无 TLS)" >> "$_d/info.txt"
+    {
+        echo "IP       : $SERVER_IP"
+        echo "协议数    : $PROTO"
+        if [ "$PROTO" = 3 ]; then
+            echo "reality  : $P_VLESS  uuid=$UUID  sni=$SNI  pbk=$REALITY_PUB  sid=$REALITY_SID"
+        else
+            echo "xhttp    : $P_XHTTP  uuid=$UUID  path=/$XPATH  (无 TLS)"
+            echo "snell    : $P_SNELL  psk=$SNELL_PSK  v$SNELL_VER"
+        fi
+        echo "anytls   : $P_ANYTLS  pw=$ANY_PW  sni=$SNI (自签)"
+        echo "hy2      : $P_HY2  pw=$HY2_PW  sni=$SNI (自签) obfs=salamander/$HY2_OBFS_PW"
+    } > "$_d/info.txt"
     chmod -R 755 "$SUB" 2>/dev/null
     chmod 644 "$_d"/* 2>/dev/null
 }
@@ -870,16 +910,17 @@ do_install() {
     case "$_p" in ''|*[!0-9]*) die "端口必须是数字: $_p" ;; esac
     if [ "$_p" -lt 1 ] || [ "$_p" -gt 65530 ]; then die "端口范围 1-65530: $_p"; fi
     if [ "$PROTO" = 4 ]; then
-        P_XHTTP="$_p"; P_ANYTLS=$((_p+1)); P_SNELL=$((_p+2)); P_HY2=$((_p+3)); _last=$P_HY2
+        P_XHTTP="$_p"; P_VLESS=""; P_ANYTLS=$((_p+1)); P_SNELL=$((_p+2)); P_HY2=$((_p+3)); _last=$P_HY2
     else
-        P_XHTTP=""; P_SNELL="$_p"; P_ANYTLS=$((_p+1)); P_HY2=$((_p+2)); _last=$P_HY2
+        P_XHTTP=""; P_SNELL=""; P_VLESS="$_p"; P_ANYTLS=$((_p+1)); P_HY2=$((_p+2)); _last=$P_HY2
     fi
     if [ "$_last" -gt 65535 ]; then die "起始端口太靠后，${PROTO} 协议放不下"; fi
     [ -n "$SUBPORT_ARG" ] && SUB_PORT="$SUBPORT_ARG"
     case "$SUB_PORT" in ''|*[!0-9]*) SUB_PORT=0 ;; esac
     if [ "$SUB_PORT" != 0 ]; then
         if [ "$SUB_PORT" -lt 1 ] || [ "$SUB_PORT" -gt 65535 ]; then die "订阅端口 1-65535: $SUB_PORT"; fi
-        for _u in "$P_XHTTP" "$P_ANYTLS" "$P_SNELL" "$P_HY2"; do
+        for _u in "$P_XHTTP" "$P_VLESS" "$P_ANYTLS" "$P_SNELL" "$P_HY2"; do
+            [ -n "$_u" ] || continue
             [ "$SUB_PORT" = "$_u" ] && die "订阅端口 $SUB_PORT 和协议端口冲突，换一个"
         done
         P_SUB="$SUB_PORT"
@@ -924,6 +965,20 @@ do_install() {
         [ -x "$BIN/xray" ] || die "dry-run 需要先把 xray 放到 $BIN"
     fi
 
+    if [ "$PROTO" = 3 ]; then
+        if ! wget -q -T 5 -O /dev/null "https://$SNI" 2>/dev/null \
+           && ! curl -fsS -m 5 -o /dev/null "https://$SNI" 2>/dev/null; then
+            warn "SNI $SNI 从本机访问不了，REALITY 可能握手失败；换一个可达站点: --sni www.microsoft.com"
+        fi
+    fi
+    if [ "$PROTO" = 3 ] && { [ -z "$REALITY_PRIV" ] || [ -z "$REALITY_PUB" ]; }; then
+        _kp=$("$BIN/sing-box" generate reality-keypair 2>/dev/null)
+        REALITY_PRIV=$(printf '%s\n' "$_kp" | sed -n 's/^PrivateKey: *//p' | head -n1)
+        REALITY_PUB=$(printf '%s\n' "$_kp" | sed -n 's/^PublicKey: *//p' | head -n1)
+        [ -n "$REALITY_SID" ] || REALITY_SID=$(rand_hex 8)
+        [ -n "$REALITY_PRIV" ] && [ -n "$REALITY_PUB" ] || die "REALITY 密钥生成失败"
+        ok "REALITY 密钥已生成"
+    fi
     gen_cert
     if [ "$PROTO" = 4 ]; then write_xray_conf; fi
     write_box_conf
@@ -1008,8 +1063,9 @@ print_info() {
         printf '  %s[3] AnyTLS%s       tcp %s:%s\n' "$C_GRN" "$C_RESET" "$SERVER_IP" "$P_ANYTLS"
         printf '      密码 %s   sni %s\n' "$ANY_PW" "$SNI"
     else
-        printf '  %s[1] Snell v%s%s    udp %s:%s\n' "$C_GRN" "$SNELL_VER" "$C_RESET" "$SERVER_IP" "$P_SNELL"
-        printf '      psk  %s   混淆 %s\n' "$SNELL_PSK" "$SNELL_OBFS"
+        printf '  %s[1] VLESS-REALITY%s  tcp %s:%s\n' "$C_GRN" "$C_RESET" "$SERVER_IP" "$P_VLESS"
+        printf '      uuid %s   sni %s\n' "$UUID" "$SNI"
+        printf '      pbk  %s   sid %s\n' "$REALITY_PUB" "$REALITY_SID"
         printf '  %s[2] AnyTLS%s       tcp %s:%s\n' "$C_GRN" "$C_RESET" "$SERVER_IP" "$P_ANYTLS"
         printf '      密码 %s   sni %s\n' "$ANY_PW" "$SNI"
     fi
@@ -1024,7 +1080,11 @@ print_info() {
     else
         printf '  %s订阅%s 文件目录 %s/%s/\n' "$C_CYAN" "$C_RESET" "$SUB" "$TOKEN"
     fi
-    printf '  %s提示%s snell 客户端填 version=%s；hy2 需填 obfs 密码\n' "$C_DIM" "$C_RESET" "$SNELL_CV"
+    if [ "$PROTO" = 4 ]; then
+        printf '  %s提示%s snell 客户端填 version=%s；hy2 需填 obfs 密码\n' "$C_DIM" "$C_RESET" "$SNELL_CV"
+    else
+        printf '  %s提示%s reality 客户端需 pbk+sid；hy2 需填 obfs 密码\n' "$C_DIM" "$C_RESET"
+    fi
 }
 
 do_status() {
@@ -1142,8 +1202,8 @@ BANNER
             printf '  %s节点%s xhttp %s · anytls %s · snell %s · hy2 %s · 订阅 %s\n' \
                 "$C_DIM" "$C_RESET" "$P_XHTTP" "$P_ANYTLS" "$P_SNELL" "$P_HY2" "$P_SUB"
         else
-            printf '  %s节点%s snell %s · anytls %s · hy2 %s · 订阅 %s  %s(3 协议)%s\n' \
-                "$C_DIM" "$C_RESET" "$P_SNELL" "$P_ANYTLS" "$P_HY2" "$P_SUB" "$C_DIM" "$C_RESET"
+            printf '  %s节点%s reality %s · anytls %s · hy2 %s · 订阅 %s  %s(3 协议)%s\n' \
+                "$C_DIM" "$C_RESET" "$P_VLESS" "$P_ANYTLS" "$P_HY2" "$P_SUB" "$C_DIM" "$C_RESET"
         fi
     else
         printf '  %s服务%s 未安装，选 %s[1]%s 开始\n' "$C_DIM" "$C_RESET" "$C_GRN" "$C_RESET"
