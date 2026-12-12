@@ -1,6 +1,6 @@
 #!/bin/sh
 #==============================================================================
-#  sb 协议面板  v3.3   ·   3/4 协议可选（Alpine 64MB 可跑 3 协议）
+#  sb 协议面板  v3.4   ·   3/4 协议可选（Alpine 64MB 可跑 3 协议）
 #  VLESS-XHTTP(Xray) + AnyTLS + Snell + Hysteria2(sing-box)
 #
 #  安装（一行，装完直接进面板）：
@@ -18,7 +18,7 @@
 #==============================================================================
 set -u
 
-SCRIPT_VER="3.3"
+SCRIPT_VER="3.4"
 SELF_URL="${SB_SELF_URL:-https://raw.githubusercontent.com/peter1629/sb/main/sb.sh}"
 
 if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then
@@ -719,8 +719,8 @@ EOF
 
 sub_hint() {
     if [ "$SUB_ON" = 1 ]; then
-        msg "v2ray 订阅: $(sub_url)"
         msg "clash 订阅: $(sub_url_clash)"
+        msg "v2ray 订阅: $(sub_url)"
     else
         msg "订阅文件: $SUB/$TOKEN/"
     fi
@@ -896,8 +896,8 @@ print_info() {
     printf '      密码 %s   混淆 salamander/%s\n' "$HY2_PW" "$HY2_OBFS_PW"
     ui_rule
     if [ "$SUB_ON" = 1 ]; then
-        printf '  %s订阅%s v2ray %s\n' "$C_CYAN" "$C_RESET" "$(sub_url)"
-        printf '        clash %s\n' "$(sub_url_clash)"
+        printf '  %s订阅%s clash %s\n' "$C_CYAN" "$C_RESET" "$(sub_url_clash)"
+        printf '        v2ray %s\n' "$(sub_url)"
     else
         printf '  %s订阅%s 文件目录 %s/%s/\n' "$C_CYAN" "$C_RESET" "$SUB" "$TOKEN"
     fi
