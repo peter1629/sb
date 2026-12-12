@@ -1,6 +1,6 @@
 #!/bin/sh
 #==============================================================================
-#  sb 协议面板  v3.2   ·   3/4 协议可选（Alpine 64MB 可跑 3 协议）
+#  sb 协议面板  v3.3   ·   3/4 协议可选（Alpine 64MB 可跑 3 协议）
 #  VLESS-XHTTP(Xray) + AnyTLS + Snell + Hysteria2(sing-box)
 #
 #  安装（一行，装完直接进面板）：
@@ -18,7 +18,7 @@
 #==============================================================================
 set -u
 
-SCRIPT_VER="3.2"
+SCRIPT_VER="3.3"
 SELF_URL="${SB_SELF_URL:-https://raw.githubusercontent.com/peter1629/sb/main/sb.sh}"
 
 if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then
@@ -617,12 +617,15 @@ build_subs() {
     mkdir -p "$SUB/$TOKEN"
     _d="$SUB/$TOKEN"
     _xp=$(urlenc_path "/$XPATH")
-    if [ "$SNELL_OBFS" = "http" ]; then
+    if [ "$SNELL_VER" = 6 ]; then
+        _sobs=""
+        _sobs_m=", mode: default, udp: true"
+    elif [ "$SNELL_OBFS" = "http" ]; then
         _sobs="obfs=http, obfs-host=$SNI"
-        _sobs_m=", obfs: http, obfs-host: $SNI"
+        _sobs_m=", obfs-opts: {mode: http, host: $SNI}, udp: true"
     else
         _sobs=""
-        _sobs_m=""
+        _sobs_m=", udp: true"
     fi
 
     if [ "$PROTO" = 4 ]; then
@@ -645,20 +648,43 @@ EOF
 
     grep '://' "$_d/links.txt" | b64 > "$_d/v2ray.txt"
 
-    {
-        echo "# mihomo / Clash.Meta（${PROTO} 协议）"
-        echo "proxies:"
-        [ "$PROTO" = 4 ] && echo "  - {name: $APP-xhttp, type: vless, server: $SERVER_IP, port: $P_XHTTP, uuid: $UUID, network: xhttp, tls: false, udp: true, xhttp-opts: {path: \"/$XPATH\", mode: auto}}"
-        echo "  - {name: $APP-anytls, type: anytls, server: $SERVER_IP, port: $P_ANYTLS, password: \"$ANY_PW\", sni: $SNI, skip-cert-verify: true, udp: true}"
-        echo "  - {name: $APP-hy2, type: hysteria2, server: $SERVER_IP, port: $P_HY2, password: \"$HY2_PW\", sni: $SNI, skip-cert-verify: true, obfs: salamander, obfs-password: \"$HY2_OBFS_PW\"}"
-        echo "  - {name: $APP-snell, type: snell, server: $SERVER_IP, port: $P_SNELL, psk: \"$SNELL_PSK\", version: $SNELL_CV$_sobs_m}"
-        echo "proxy-groups:"
-        if [ "$PROTO" = 4 ]; then
-            echo "  - {name: $APP, type: select, proxies: [$APP-xhttp, $APP-anytls, $APP-hy2, $APP-snell]}"
-        else
-            echo "  - {name: $APP, type: select, proxies: [$APP-anytls, $APP-hy2, $APP-snell]}"
-        fi
-    } > "$_d/mihomo.yaml"
+    _px=""
+    if [ "$PROTO" = 4 ]; then
+        _px="  - {name: $APP-xhttp, type: vless, server: $SERVER_IP, port: $P_XHTTP, uuid: $UUID, network: xhttp, tls: false, udp: true, xhttp-opts: {path: \"/$XPATH\", mode: auto}}
+"
+    fi
+    _px="${_px}  - {name: $APP-anytls, type: anytls, server: $SERVER_IP, port: $P_ANYTLS, password: \"$ANY_PW\", sni: $SNI, skip-cert-verify: true, udp: true}
+  - {name: $APP-hy2, type: hysteria2, server: $SERVER_IP, port: $P_HY2, password: \"$HY2_PW\", sni: $SNI, skip-cert-verify: true, obfs: salamander, obfs-password: \"$HY2_OBFS_PW\"}
+  - {name: $APP-snell, type: snell, server: $SERVER_IP, port: $P_SNELL, psk: \"$SNELL_PSK\", version: $SNELL_CV$_sobs_m}"
+
+    if [ "$PROTO" = 4 ]; then
+        _gp="  - {name: $APP, type: select, proxies: [$APP-xhttp, $APP-anytls, $APP-hy2, $APP-snell]}"
+    else
+        _gp="  - {name: $APP, type: select, proxies: [$APP-anytls, $APP-hy2, $APP-snell]}"
+    fi
+
+    cat > "$_d/mihomo.yaml" <<EOF
+# mihomo / Clash.Meta 节点片段（${PROTO} 协议）
+proxies:
+$_px
+proxy-groups:
+$_gp
+EOF
+
+    cat > "$_d/clash.yaml" <<EOF
+# sb clash / mihomo 订阅（${PROTO} 协议）
+mixed-port: 7890
+allow-lan: false
+mode: rule
+log-level: warning
+external-controller: 127.0.0.1:9090
+proxies:
+$_px
+proxy-groups:
+$_gp
+rules:
+  - MATCH,$APP
+EOF
 
     cat > "$_d/singbox.json" <<EOF
 {
@@ -692,12 +718,22 @@ EOF
 }
 
 sub_hint() {
-    if [ "$SUB_ON" = 1 ]; then msg "订阅链接: $(sub_url)"; else msg "订阅文件: $SUB/$TOKEN/"; fi
+    if [ "$SUB_ON" = 1 ]; then
+        msg "v2ray 订阅: $(sub_url)"
+        msg "clash 订阅: $(sub_url_clash)"
+    else
+        msg "订阅文件: $SUB/$TOKEN/"
+    fi
 }
 
 sub_url() {
     [ "$SUB_ON" = 1 ] || return 0
     printf 'http://%s:%s/%s/v2ray.txt\n' "$SERVER_IP" "$P_SUB" "$TOKEN"
+}
+
+sub_url_clash() {
+    [ "$SUB_ON" = 1 ] || return 0
+    printf 'http://%s:%s/%s/clash.yaml\n' "$SERVER_IP" "$P_SUB" "$TOKEN"
 }
 
 #------------------------------------------------------------------------------
@@ -860,7 +896,8 @@ print_info() {
     printf '      密码 %s   混淆 salamander/%s\n' "$HY2_PW" "$HY2_OBFS_PW"
     ui_rule
     if [ "$SUB_ON" = 1 ]; then
-        printf '  %s订阅%s %s\n' "$C_CYAN" "$C_RESET" "$(sub_url)"
+        printf '  %s订阅%s v2ray %s\n' "$C_CYAN" "$C_RESET" "$(sub_url)"
+        printf '        clash %s\n' "$(sub_url_clash)"
     else
         printf '  %s订阅%s 文件目录 %s/%s/\n' "$C_CYAN" "$C_RESET" "$SUB" "$TOKEN"
     fi
