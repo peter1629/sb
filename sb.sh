@@ -1,6 +1,6 @@
 #!/bin/sh
 #==============================================================================
-#  sb 协议面板  v3.9   ·   3/4 协议可选（Alpine 64MB 可跑 3 协议）
+#  sb 协议面板  v3.10  ·   3/4 协议可选（Alpine 64MB 可跑 3 协议）
 #  VLESS-XHTTP(Xray) + AnyTLS + Snell + Hysteria2(sing-box)
 #
 #  安装（一行，装完直接进面板）：
@@ -18,7 +18,7 @@
 #==============================================================================
 set -u
 
-SCRIPT_VER="3.9"
+SCRIPT_VER="3.10"
 SELF_URL="${SB_SELF_URL:-https://raw.githubusercontent.com/peter1629/sb/main/sb.sh}"
 
 if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then
@@ -720,15 +720,15 @@ EOF
         _px="  - {name: $APP-xhttp, type: vless, server: $SERVER_IP, port: $P_XHTTP, uuid: $UUID, network: xhttp, tls: false, udp: true, xhttp-opts: {path: \"/$XPATH\", mode: auto}}
 "
     fi
-    _px="${_px}  - {name: $APP-anytls, type: anytls, server: $SERVER_IP, port: $P_ANYTLS, password: \"$ANY_PW\", sni: $SNI, skip-cert-verify: true, udp: true}
-  - {name: $APP-hy2, type: hysteria2, server: $SERVER_IP, port: $P_HY2, password: \"$HY2_PW\", sni: $SNI, skip-cert-verify: true, obfs: salamander, obfs-password: \"$HY2_OBFS_PW\"}
-  - {name: $APP-snell, type: snell, server: $SERVER_IP, port: $P_SNELL, psk: \"$SNELL_PSK\", version: $SNELL_CV$_sobs_m}"
+    _px="${_px}  - {name: $APP-snell, type: snell, server: $SERVER_IP, port: $P_SNELL, psk: \"$SNELL_PSK\", version: $SNELL_CV$_sobs_m}
+  - {name: $APP-anytls, type: anytls, server: $SERVER_IP, port: $P_ANYTLS, password: \"$ANY_PW\", sni: $SNI, skip-cert-verify: true, udp: true}
+  - {name: $APP-hy2, type: hysteria2, server: $SERVER_IP, port: $P_HY2, password: \"$HY2_PW\", sni: $SNI, skip-cert-verify: true, obfs: salamander, obfs-password: \"$HY2_OBFS_PW\"}"
 
     _gname="🛡️故障切换"
     if [ "$PROTO" = 4 ]; then
-        _gpx="[$APP-xhttp, $APP-anytls, $APP-hy2, $APP-snell]"
+        _gpx="[$APP-xhttp, $APP-snell, $APP-anytls, $APP-hy2]"
     else
-        _gpx="[$APP-anytls, $APP-hy2, $APP-snell]"
+        _gpx="[$APP-snell, $APP-anytls, $APP-hy2]"
     fi
 
     cat > "$_d/mihomo.yaml" <<EOF
@@ -980,10 +980,10 @@ print_info() {
         printf '      uuid %s   path /%s\n' "$UUID" "$XPATH"
     }
     if [ "$PROTO" = 4 ]; then
-        printf '  %s[2] AnyTLS%s       tcp %s:%s\n' "$C_GRN" "$C_RESET" "$SERVER_IP" "$P_ANYTLS"
-        printf '      密码 %s   sni %s\n' "$ANY_PW" "$SNI"
-        printf '  %s[3] Snell v%s%s    udp %s:%s\n' "$C_GRN" "$SNELL_VER" "$C_RESET" "$SERVER_IP" "$P_SNELL"
+        printf '  %s[2] Snell v%s%s    udp %s:%s\n' "$C_GRN" "$SNELL_VER" "$C_RESET" "$SERVER_IP" "$P_SNELL"
         printf '      psk  %s   混淆 %s\n' "$SNELL_PSK" "$SNELL_OBFS"
+        printf '  %s[3] AnyTLS%s       tcp %s:%s\n' "$C_GRN" "$C_RESET" "$SERVER_IP" "$P_ANYTLS"
+        printf '      密码 %s   sni %s\n' "$ANY_PW" "$SNI"
     else
         printf '  %s[1] Snell v%s%s    udp %s:%s\n' "$C_GRN" "$SNELL_VER" "$C_RESET" "$SERVER_IP" "$P_SNELL"
         printf '      psk  %s   混淆 %s\n' "$SNELL_PSK" "$SNELL_OBFS"
