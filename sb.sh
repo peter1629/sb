@@ -1,6 +1,6 @@
 #!/bin/sh
 #==============================================================================
-#  sb 协议面板  v3.6   ·   3/4 协议可选（Alpine 64MB 可跑 3 协议）
+#  sb 协议面板  v3.7   ·   3/4 协议可选（Alpine 64MB 可跑 3 协议）
 #  VLESS-XHTTP(Xray) + AnyTLS + Snell + Hysteria2(sing-box)
 #
 #  安装（一行，装完直接进面板）：
@@ -18,7 +18,7 @@
 #==============================================================================
 set -u
 
-SCRIPT_VER="3.6"
+SCRIPT_VER="3.7"
 SELF_URL="${SB_SELF_URL:-https://raw.githubusercontent.com/peter1629/sb/main/sb.sh}"
 
 if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then
@@ -51,7 +51,7 @@ P_ARG=""; IP_ARG=""; SNI_ARG=""; SNELLVER_ARG=""; SNELL_OBFS_ARG=""; UUID_ARG=""
 # 状态默认值（load 时被 sb.env 覆盖）
 P_XHTTP=""; P_ANYTLS=""; P_SNELL=""; P_HY2=""; P_SUB=""
 UUID=""; XPATH=""; ANY_PW=""; HY2_PW=""; SNELL_PSK=""; SNI=""; SERVER_IP=""
-TOKEN=""; BASE_PORT=""; SNELL_VER=6; SNELL_CV=6; SNELL_OBFS="http"; SUB_ON=1; PROTO=4; SUB_PORT=0
+TOKEN=""; BASE_PORT=""; SUBMODE=""; SUB_WHY=""; SNELL_VER=6; SNELL_CV=6; SNELL_OBFS="http"; SUB_ON=1; PROTO=4; SUB_PORT=0
 HY2_OBFS_PW=""; XPAD="100-1000"
 
 msg()  { printf '%s[信息]%s %s\n' "$C_CYAN" "$C_RESET" "$*"; }
@@ -121,8 +121,32 @@ httpd_cmd() {
 # 没有 httpd 时的退路：python3 目录服务器
 sub_server_cmd() {
     _h=$(httpd_cmd)
-    if [ -n "$_h" ]; then printf '%s -f -p %s -h %s' "$_h" "$1" "$2"; return; fi
-    if have python3; then printf 'python3 -m http.server %s --bind 0.0.0.0 --directory %s' "$1" "$2"; return; fi
+    if [ -n "$_h" ]; then printf '%s -f -p %s -h %s' "$_h" "$1" "$2"; return 0; fi
+    if have python3; then printf 'python3 -m http.server %s --bind 0.0.0.0 --directory %s' "$1" "$2"; return 0; fi
+    if have nc; then printf 'nc:%s' "$1"; return 0; fi
+    return 1
+}
+
+# 选一个能用的订阅服务实现，并记录模式
+ensure_sub_server() {
+    [ "$SUB_ON" = 1 ] || return 0
+    if command -v httpd >/dev/null 2>&1 || busybox --list 2>/dev/null | grep -qx httpd; then
+        SUBMODE=httpd; return 0
+    fi
+    if have python3; then SUBMODE=python; return 0; fi
+    if have apk; then
+        msg "补装 busybox-extras(提供 httpd 订阅服务)"
+        apk add --no-cache busybox-extras >/dev/null 2>&1
+        if command -v httpd >/dev/null 2>&1 || busybox --list 2>/dev/null | grep -qx httpd; then
+            SUBMODE=httpd; return 0
+        fi
+    fi
+    if have nc; then SUBMODE=nc; return 0; fi
+    SUBMODE=""
+    SUB_WHY="没有 httpd / python3 / nc，无法起订阅服务"
+    SUB_ON=0
+    warn "系统没有 httpd/python3/nc，订阅改为文件模式"
+    return 1
 }
 
 #------------------------------------------------------------------------------
@@ -252,7 +276,11 @@ install_kernels() {
     if [ "$PROTO" = 4 ]; then
         "$BIN/xray" version >/dev/null 2>&1 || die "Xray 无法运行：试 apk add gcompat"
     fi
-    msg "内核就绪：sing-box $(ls -lh "$BIN/sing-box" 2>/dev/null | awk '{print $5}') · Xray $(ls -lh "$BIN/xray" 2>/dev/null | awk '{print $5}')"
+    if [ "$PROTO" = 4 ]; then
+        msg "内核就绪：sing-box $(ls -lh "$BIN/sing-box" 2>/dev/null | awk '{print $5}') · Xray $(ls -lh "$BIN/xray" 2>/dev/null | awk '{print $5}')"
+    else
+        msg "内核就绪：sing-box $(ls -lh "$BIN/sing-box" 2>/dev/null | awk '{print $5}')（3 协议只用这一个）"
+    fi
 }
 
 #------------------------------------------------------------------------------
@@ -283,6 +311,8 @@ SUB_ON=$SUB_ON
 PROTO=$PROTO
 SUB_PORT=$SUB_PORT
 BASE_PORT=$BASE_PORT
+SUBMODE=$SUBMODE
+SUB_WHY=$SUB_WHY
 HY2_OBFS_PW=$HY2_OBFS_PW
 SB_VER=$SB_VER
 XR_VER=$XR_VER
@@ -475,10 +505,21 @@ echo -500 > /proc/self/oom_score_adj 2>/dev/null || true
 exec $BIN/xray run -c $XRAY_ETC/config.json
 EOF
     _subcmd=$(sub_server_cmd "$P_SUB" "$SUB")
-    cat > "$BIN/sb-sub-run" <<EOF
-#!/bin/sh
-exec $_subcmd
-EOF
+    case "$_subcmd" in
+        nc:*)
+            _ncp=${_subcmd#nc:}
+            {
+                echo '#!/bin/sh'
+                echo "D=\"$SUB/$TOKEN\""
+                echo 'while :; do'
+                printf '  { printf "HTTP/1.0 200 OK\\r\\nContent-Type: text/plain\\r\\nConnection: close\\r\\n\\r\\n"; cat "$D/v2ray.txt" 2>/dev/null; } | nc -l -p %s -w 3\n' "$_ncp"
+                echo 'done'
+            } > "$BIN/sb-sub-run"
+            ;;
+        *)
+            printf '#!/bin/sh\nexec %s\n' "$_subcmd" > "$BIN/sb-sub-run"
+            ;;
+    esac
     chmod +x "$BIN/sb-sing-box-run" "$BIN/sb-xray-run" "$BIN/sb-sub-run"
 }
 
@@ -719,7 +760,10 @@ EOF
 }
 
 sub_hint() {
-    if [ "$SUB_ON" = 1 ]; then
+    if [ "$SUB_ON" = 1 ] && [ "$SUBMODE" = nc ]; then
+        msg "v2ray 订阅: $(sub_url)"
+        msg "（当前无 httpd，clash 订阅请取文件 clash.yaml）"
+    elif [ "$SUB_ON" = 1 ]; then
         msg "clash 订阅: $(sub_url_clash)"
         msg "v2ray 订阅: $(sub_url)"
     else
@@ -742,6 +786,7 @@ sub_url() {
 
 sub_url_clash() {
     [ "$SUB_ON" = 1 ] || return 0
+    [ "$SUBMODE" = nc ] && return 0
     printf 'http://%s:%s/%s/clash.yaml\n' "$SERVER_IP" "$P_SUB" "$TOKEN"
 }
 
@@ -822,16 +867,7 @@ do_install() {
     check_conf
     msg "配置校验通过"
 
-    if [ "$SUB_ON" = 1 ] && [ -z "$(httpd_cmd)" ]; then
-        if have apk; then
-            msg "补装 busybox-extras(提供 httpd 订阅服务)"
-            apk add --no-cache busybox-extras >/dev/null 2>&1
-        fi
-        if [ -z "$(sub_server_cmd "$P_SUB" "$SUB")" ]; then
-            warn "系统没有 httpd/python3，订阅改为文件模式"
-            SUB_ON=0
-        fi
-    fi
+    ensure_sub_server
 
     detect_ip
     save_state
@@ -917,7 +953,9 @@ print_info() {
     printf '  %s[%s] Hysteria2%s    udp %s:%s\n' "$C_GRN" "$([ "$PROTO" = 4 ] && echo 4 || echo 3)" "$C_RESET" "$SERVER_IP" "$P_HY2"
     printf '      密码 %s   混淆 salamander/%s\n' "$HY2_PW" "$HY2_OBFS_PW"
     ui_rule
-    if [ "$SUB_ON" = 1 ]; then
+    if [ "$SUB_ON" = 1 ] && [ "$SUBMODE" = nc ]; then
+        printf '  %s订阅%s v2ray %s  %s(无 httpd，clash 用文件)%s\n' "$C_CYAN" "$C_RESET" "$(sub_url)" "$C_DIM" "$C_RESET"
+    elif [ "$SUB_ON" = 1 ]; then
         printf '  %s订阅%s clash %s\n' "$C_CYAN" "$C_RESET" "$(sub_url_clash)"
         printf '        v2ray %s\n' "$(sub_url)"
     else
@@ -1092,6 +1130,9 @@ p_view() {
     echo
     print_info
     echo
+    if [ "$SUB_ON" != 1 ] && [ -n "$SUB_WHY" ]; then
+        warn "订阅服务未开启：$SUB_WHY"
+    fi
     printf '  订阅文件 %s\n' "$SUB/$TOKEN/"
     ls -1 "$SUB/$TOKEN" 2>/dev/null | sed 's/^/    /'
 }
@@ -1100,16 +1141,7 @@ p_sub() {
     [ -f "$ENVF" ] || { warn "还没安装，先选 [1]"; return 0; }
     load_state
     SERVER_IP=""
-    if [ "$SUB_ON" = 1 ] && [ -z "$(httpd_cmd)" ]; then
-        if have apk; then
-            msg "补装 busybox-extras(提供 httpd 订阅服务)"
-            apk add --no-cache busybox-extras >/dev/null 2>&1
-        fi
-        if [ -z "$(sub_server_cmd "$P_SUB" "$SUB")" ]; then
-            warn "系统没有 httpd/python3，订阅改为文件模式"
-            SUB_ON=0
-        fi
-    fi
+    ensure_sub_server
 
     detect_ip
     save_state
@@ -1237,6 +1269,11 @@ p_diag() {
     printf '  内存 %sMB  磁盘 / 剩余 %s\n' "$(mem_mb)" "$(df -h / 2>/dev/null | awk 'NR==2{print $4}')"
     df -h / /tmp 2>/dev/null | sed 's/^/  /'
     echo
+    printf '  订阅实现: %s   httpd=%s python3=%s nc=%s\n' \
+        "${SUBMODE:-未启用}${SUB_WHY:+（$SUB_WHY）}" \
+        "$(command -v httpd 2>/dev/null || echo -)" \
+        "$(command -v python3 2>/dev/null || echo -)" \
+        "$(command -v nc 2>/dev/null || echo -)"
     printf '  %s内核文件%s\n' "$C_DIM" "$C_RESET"
     ls -lh "$BIN/sing-box" "$BIN/xray" 2>/dev/null | sed 's/^/  /' || echo "  未安装"
     "$BIN/sing-box" version 2>&1 | head -2 | sed 's/^/  /'

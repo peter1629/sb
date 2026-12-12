@@ -1,4 +1,4 @@
-# sb — 协议面板（3/4 协议可选，Alpine 64MB 可跑，v3.6）
+# sb — 协议面板（3/4 协议可选，Alpine 64MB 可跑，v3.7）
 
 一条命令装完，装完直接进面板。**三协议** = AnyTLS + Snell + Hysteria2，只装 sing-box，64MB 机器直接跑；**四协议** = 再加 VLESS-XHTTP，多装一个 Xray。
 
@@ -81,7 +81,7 @@ sb --dry-run      # 只生成并校验配置，不动服务
 | 现象 | 原因 | 处理 |
 |---|---|---|
 | `sing-box 无法运行` | 官方 `linux-*` 是 glibc 包 | 自动下 `-musl` 包，失败再 `apk add gcompat` |
-| 订阅起不来 / `httpd: applet not found` | Alpine 基础 busybox 没 httpd | 自动 `apk add busybox-extras`，无 apk 用 python3 |
+| 订阅起不来 / 只有文件没有链接 | Alpine 基础 busybox 没 httpd，busybox-extras 又装不上 | 依次尝试 httpd → busybox-extras → python3 → **busybox nc** 兜底，保证有 v2ray 订阅链接 |
 | 服务启动失败 | 精简系统没有 `net` 服务 | 改软依赖 `use net` |
 | 重装后端口被占、实例并存 | 异常退出的孤儿进程 | 启动前按配置路径清理 |
 | 订阅不再生成 | `SUB_ON=0` 被写死 | 每次安装重算，生成后自检文件与进程 |
