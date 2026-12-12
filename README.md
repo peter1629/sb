@@ -1,4 +1,4 @@
-# sb — 四协议面板（Alpine 64MB 起，v2.5）
+# sb — 四协议面板（Alpine 64MB 起，v2.6）
 
 一条命令装完 **VLESS-XHTTP + AnyTLS + Snell + Hysteria2**，装完直接进面板：装/看/改端口/重启/日志/升级/卸载都在菜单里。
 
@@ -75,7 +75,7 @@
 - `surge.txt` — Surge / Stash 的 snell 行
 - `links.txt` — 明文分享链接
 
-订阅地址：`http://<IP>:<订阅端口>/<token>/v2ray.txt`，端口默认 `P+4`，可用 `--sub-port 30000` 自选（会存进状态，重装沿用）；`--no-sub` 关掉内置 http 只留文件。
+订阅地址：`http://<IP>:<订阅端口>/<token>/v2ray.txt`，端口默认是**起始端口前一位**（如 3200 → 3199），可用 `--sub-port 30000` 自选，`--no-sub` 关掉内置 http 只留文件。每次安装都会重新开启订阅，不会因为上次失败一直关着。
 
 ## 命令行（不想用面板时）
 

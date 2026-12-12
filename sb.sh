@@ -1,6 +1,6 @@
 #!/bin/sh
 #==============================================================================
-#  sb 四协议面板  v2.5   ·   Alpine 64MB 起（无 swap）
+#  sb 四协议面板  v2.6   ·   Alpine 64MB 起（无 swap）
 #  VLESS-XHTTP(Xray) + AnyTLS + Snell + Hysteria2(sing-box)
 #
 #  安装（一行，装完直接进面板）：
@@ -18,7 +18,7 @@
 #==============================================================================
 set -u
 
-SCRIPT_VER="2.5"
+SCRIPT_VER="2.6"
 SELF_URL="${SB_SELF_URL:-https://raw.githubusercontent.com/peter1629/sb/main/sb.sh}"
 
 if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then
@@ -45,7 +45,7 @@ ENVF="$ETC/sb.env"
 DEF_PORT=20000
 DEF_SNI="www.bing.com"
 
-DRY=0; NO_SUB=0; SUB_FORCE=0; NEW_CERT=0; FORCE=0; NO_SWAP=0; MODE_ARG=""
+DRY=0; NO_SUB=0; NEW_CERT=0; FORCE=0; NO_SWAP=0; MODE_ARG=""
 P_ARG=""; IP_ARG=""; SNI_ARG=""; SNELLVER_ARG=""; SNELL_OBFS_ARG=""; UUID_ARG=""; SUBPORT_ARG=""
 
 # 状态默认值（load 时被 sb.env 覆盖）
@@ -634,6 +634,13 @@ detect_ip() {
     [ -n "$SERVER_IP" ] || SERVER_IP="${_old:-127.0.0.1}"
 }
 
+is_private_ip() {
+    case "$1" in
+        10.*|127.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|0.*|"") return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 urlenc_path() { printf '%s' "$1" | sed 's|/|%2F|g'; }
 
 build_subs() {
@@ -724,8 +731,8 @@ sub_url() {
 do_install() {
     need_root
     load_state
-    [ "$NO_SUB" = 1 ] && SUB_ON=0
-    [ "$SUB_FORCE" = 1 ] && SUB_ON=1
+    # 每次安装都按参数重算，避免上一次失败把 SUB_ON=0 永久写死
+    if [ "$NO_SUB" = 1 ]; then SUB_ON=0; else SUB_ON=1; fi
     mkdir -p "$ETC" "$LOG" "$RUN" "$SUB" "$TLS"
 
     # 端口
@@ -742,10 +749,14 @@ do_install() {
         done
         P_SUB="$SUB_PORT"
     else
-        P_SUB=$((_p+4))
-        [ "$P_SUB" -gt 65535 ] && P_SUB=0
+        # 默认放在第一个端口前一位，例如 32 → 31
+        P_SUB=$((_p-1))
+        if [ "$P_SUB" -lt 1 ]; then
+            warn "起始端口是 $_p，前面没有可用端口，订阅服务关闭（可用 --sub-port 指定）"
+            P_SUB=0
+            SUB_ON=0
+        fi
     fi
-    [ "$P_SUB" = 0 ] && { SUB_ON=0; warn "端口太靠后，订阅服务关闭"; }
 
     # 密钥：已有就保留
     UUID="${UUID_ARG:-${UUID:-$(rand_uuid)}}"
@@ -817,6 +828,17 @@ do_install() {
     start_all
     enable_boot
     build_subs
+    if [ "$SUB_ON" = 1 ]; then
+        if [ ! -s "$SUB/$TOKEN/v2ray.txt" ]; then
+            warn "订阅文件没生成：$SUB/$TOKEN/"
+        elif ! svc_alive sub; then
+            warn "订阅服务没起来，日志：$LOG/sub.log"
+            tail -n 3 "$LOG/sub.log" 2>/dev/null | sed 's/^/    /'
+        fi
+    fi
+    if is_private_ip "$SERVER_IP"; then
+        warn "探测到的 IP 是内网地址 $SERVER_IP，订阅链接不可用，请加 --ip 你的公网IP"
+    fi
     print_info
 
     _bad=0
@@ -1003,9 +1025,9 @@ p_install() { # $1=提示词
         *[!0-9]*) _base="$_cur" ;;
         *)        _base="${_p:-$_cur}" ;;
     esac
-    _def=$((_base + 4))
+    _def=$((_base - 1))
     [ "${SUB_PORT:-0}" != 0 ] && _def="$SUB_PORT"
-    [ "$_def" -gt 65535 ] && _def=$((_base + 4))
+    [ "$_def" -lt 1 ] && _def=0
     printf '  订阅端口（回车用 %s）: ' "$_def"
     read -r _s || return 0
     [ -n "$_s" ] && SUBPORT_ARG="$_s"
@@ -1231,7 +1253,7 @@ while [ $# -gt 0 ]; do
         --snell-obfs) SNELL_OBFS_ARG="${2:-}"; shift 2 ;;
         --uuid)      UUID_ARG="${2:-}"; shift 2 ;;
         --no-sub)    NO_SUB=1; shift ;;
-        --sub)       SUB_FORCE=1; shift ;;
+        --sub)       shift ;;                 # 默认就是开，保留兼容
         --new-cert)  NEW_CERT=1; shift ;;
         --no-swap)   NO_SWAP=1; shift ;;
         --sub-port)  SUBPORT_ARG="${2:-}"; shift 2 ;;
