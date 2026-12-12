@@ -1,6 +1,6 @@
 #!/bin/sh
 #==============================================================================
-#  sb 协议面板  v3.7   ·   3/4 协议可选（Alpine 64MB 可跑 3 协议）
+#  sb 协议面板  v3.8   ·   3/4 协议可选（Alpine 64MB 可跑 3 协议）
 #  VLESS-XHTTP(Xray) + AnyTLS + Snell + Hysteria2(sing-box)
 #
 #  安装（一行，装完直接进面板）：
@@ -18,7 +18,7 @@
 #==============================================================================
 set -u
 
-SCRIPT_VER="3.7"
+SCRIPT_VER="3.8"
 SELF_URL="${SB_SELF_URL:-https://raw.githubusercontent.com/peter1629/sb/main/sb.sh}"
 
 if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then
@@ -127,25 +127,42 @@ sub_server_cmd() {
     return 1
 }
 
+# 下载内置订阅服务（没有 httpd/nc 的机器）
+sub_bin_dl() {
+    [ -x "$BIN/sbsub" ] && return 0
+    detect_arch
+    case "$SBA" in
+        linux-amd64) _a=amd64 ;;
+        linux-arm64) _a=arm64 ;;
+        linux-armv7) _a=armv7 ;;
+        linux-386)   _a=386 ;;
+        *) return 1 ;;
+    esac
+    msg "下载内置订阅服务 sbsub-linux-$_a"
+    fetch "https://github.com/peter1629/sb/releases/latest/download/sbsub-linux-$_a" "$BIN/.sbsub" || return 1
+    [ -s "$BIN/.sbsub" ] || return 1
+    chmod 0755 "$BIN/.sbsub" && mv -f "$BIN/.sbsub" "$BIN/sbsub"
+}
+
 # 选一个能用的订阅服务实现，并记录模式
 ensure_sub_server() {
     [ "$SUB_ON" = 1 ] || return 0
     if command -v httpd >/dev/null 2>&1 || busybox --list 2>/dev/null | grep -qx httpd; then
         SUBMODE=httpd; return 0
     fi
-    if have python3; then SUBMODE=python; return 0; fi
-    if have apk; then
-        msg "补装 busybox-extras(提供 httpd 订阅服务)"
+    if [ ! -x "$BIN/sbsub" ] && have apk; then
         apk add --no-cache busybox-extras >/dev/null 2>&1
         if command -v httpd >/dev/null 2>&1 || busybox --list 2>/dev/null | grep -qx httpd; then
             SUBMODE=httpd; return 0
         fi
     fi
+    if sub_bin_dl; then SUBMODE=sbsub; return 0; fi
     if have nc; then SUBMODE=nc; return 0; fi
+    if have python3; then SUBMODE=python; return 0; fi
     SUBMODE=""
-    SUB_WHY="没有 httpd / python3 / nc，无法起订阅服务"
+    SUB_WHY="没有 httpd / nc / python3，且内置订阅服务下载失败"
     SUB_ON=0
-    warn "系统没有 httpd/python3/nc，订阅改为文件模式"
+    warn "订阅服务不可用，改为文件模式"
     return 1
 }
 
@@ -505,6 +522,14 @@ echo -500 > /proc/self/oom_score_adj 2>/dev/null || true
 exec $BIN/xray run -c $XRAY_ETC/config.json
 EOF
     _subcmd=$(sub_server_cmd "$P_SUB" "$SUB")
+    case "$SUBMODE" in
+        sbsub)
+            printf '#!/bin/sh\nexec %s/sbsub -addr :%s -dir %s\n' "$BIN" "$P_SUB" "$SUB" > "$BIN/sb-sub-run"
+            chmod +x "$BIN/sb-sub-run"
+            chmod +x "$BIN/sb-sing-box-run" "$BIN/sb-xray-run" 2>/dev/null
+            return 0
+            ;;
+    esac
     case "$_subcmd" in
         nc:*)
             _ncp=${_subcmd#nc:}
