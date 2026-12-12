@@ -1,4 +1,4 @@
-# sb — 协议面板（3/4 协议可选，Alpine 64MB 可跑，v3.1）
+# sb — 协议面板（3/4 协议可选，Alpine 64MB 可跑，v3.2）
 
 一条命令装完，装完直接进面板。**三协议** = AnyTLS + Snell + Hysteria2，只装 sing-box，64MB 机器直接跑；**四协议** = 再加 VLESS-XHTTP，多装一个 Xray。
 
@@ -58,7 +58,7 @@ sb install --port 3200 --proto 4     # 四协议，需要 Xray
 
 ```sh
 sb install --port 3200 [--proto 3|4] [--sub-port 3199] [--ip 1.2.3.4] [--sni www.bing.com]
-           [--snell-ver 5|6] [--snell-obfs http|none] [--uuid <uuid>] [--no-sub] [--new-cert]
+           [--snell-ver 6|5] [--snell-obfs http|none] [--uuid <uuid>] [--no-sub] [--new-cert]
 sb info | sb port 3300 | sb sub | sb res | sb st | sb ups | sb del | sb check | sb update | sb diag
 sb --dry-run      # 只生成并校验配置，不动服务
 ```
@@ -68,7 +68,7 @@ sb --dry-run      # 只生成并校验配置，不动服务
 - **内存**：≤96MB → `GOGC=10 GOMEMLIMIT=8MiB GOMAXPROCS=1`，Xray `bufferSize=16`、`connIdle=120`；≤192MB → `40 / 28MiB / bufferSize=32`
 - **sing-box**：DNS 走 1.1.1.1 + 223.5.5.5（`prefer_ipv4`），`route.default_domain_resolver` 必填，sniff + hijack-dns
 - **AnyTLS**：协议自带 padding，TLS 自签
-- **Snell**：v5 + `obfs_mode=http`（客户端填 `version=4`）；`--snell-ver 6` 改流量整形、无 obfs
+- **Snell**：默认 **v6**（`version=6` + `mode=default` 流量整形，无 obfs，客户端填 `version=6`）；老客户端用 `--snell-ver 5` 退回 v5（`obfs=http`，客户端填 `version=4`）
 - **Hysteria2**：`obfs: salamander` + 独立密码，`ignore_client_bandwidth`，masquerade 走 bing
 - **XHTTP**：`xPaddingBytes=100-1000` + 随机 path，明文（配 CDN 直接可用）
 - **服务**：脚本按 pidfile 自管进程（TERM→3s→KILL），openrc 只有一个开机项 `sb`；启动前清理同配置残留进程

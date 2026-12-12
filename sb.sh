@@ -1,6 +1,6 @@
 #!/bin/sh
 #==============================================================================
-#  sb 协议面板  v3.1   ·   3/4 协议可选（Alpine 64MB 可跑 3 协议）
+#  sb 协议面板  v3.2   ·   3/4 协议可选（Alpine 64MB 可跑 3 协议）
 #  VLESS-XHTTP(Xray) + AnyTLS + Snell + Hysteria2(sing-box)
 #
 #  安装（一行，装完直接进面板）：
@@ -18,7 +18,7 @@
 #==============================================================================
 set -u
 
-SCRIPT_VER="3.1"
+SCRIPT_VER="3.2"
 SELF_URL="${SB_SELF_URL:-https://raw.githubusercontent.com/peter1629/sb/main/sb.sh}"
 
 if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then
@@ -51,7 +51,7 @@ P_ARG=""; IP_ARG=""; SNI_ARG=""; SNELLVER_ARG=""; SNELL_OBFS_ARG=""; UUID_ARG=""
 # 状态默认值（load 时被 sb.env 覆盖）
 P_XHTTP=""; P_ANYTLS=""; P_SNELL=""; P_HY2=""; P_SUB=""
 UUID=""; XPATH=""; ANY_PW=""; HY2_PW=""; SNELL_PSK=""; SNI=""; SERVER_IP=""
-TOKEN=""; SNELL_VER=5; SNELL_CV=4; SNELL_OBFS="http"; SUB_ON=1; PROTO=4; SUB_PORT=0
+TOKEN=""; SNELL_VER=6; SNELL_CV=6; SNELL_OBFS="http"; SUB_ON=1; PROTO=4; SUB_PORT=0
 HY2_OBFS_PW=""; XPAD="100-1000"
 
 msg()  { printf '%s[信息]%s %s\n' "$C_CYAN" "$C_RESET" "$*"; }
@@ -749,8 +749,13 @@ do_install() {
     TOKEN="${TOKEN:-$(rand_hex 6)}"
     HY2_OBFS_PW="${HY2_OBFS_PW:-$(rand_hex 8)}"
     SNI="${SNI_ARG:-${SNI:-$DEF_SNI}}"
-    [ -n "$SNELLVER_ARG" ] && SNELL_VER="$SNELLVER_ARG"
-    case "$SNELL_VER" in 5|6) ;; *) SNELL_VER=5 ;; esac
+    if [ -n "$SNELLVER_ARG" ]; then
+        SNELL_VER="$SNELLVER_ARG"
+    elif [ "${SNELL_VER:-6}" = 5 ]; then
+        SNELL_VER=6
+        msg "snell 默认已改为 v6（要留在 v5 加 --snell-ver 5）"
+    fi
+    case "$SNELL_VER" in 5|6) ;; *) SNELL_VER=6 ;; esac
     if [ "$SNELL_VER" = 6 ]; then SNELL_CV=6; SNELL_OBFS="none"; else SNELL_CV=4; fi
     [ "$SNELL_VER" = 6 ] || SNELL_OBFS="${SNELL_OBFS_ARG:-http}"
 
