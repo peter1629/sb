@@ -1,6 +1,6 @@
 #!/bin/sh
 #==============================================================================
-#  sb 协议面板  v3.15  ·   3/4 协议可选（Alpine 64MB 可跑 3 协议）
+#  sb 协议面板  v3.16  ·   3/4 协议可选（Alpine 64MB 可跑 3 协议）
 #  VLESS-XHTTP(Xray) + AnyTLS + Snell + Hysteria2(sing-box)
 #
 #  安装（一行，装完直接进面板）：
@@ -18,7 +18,7 @@
 #==============================================================================
 set -u
 
-SCRIPT_VER="3.15"
+SCRIPT_VER="3.16"
 SELF_URL="${SB_SELF_URL:-https://raw.githubusercontent.com/peter1629/sb/main/sb.sh}"
 
 if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then
@@ -142,6 +142,23 @@ sub_bin_dl() {
     fetch "https://github.com/peter1629/sb/releases/download/v3.8/sbsub-linux-$_a" "$BIN/.sbsub" || return 1
     [ -s "$BIN/.sbsub" ] || return 1
     chmod 0755 "$BIN/.sbsub" && mv -f "$BIN/.sbsub" "$BIN/sbsub"
+}
+
+# 没有 unzip 时用自带解包器（含 armv7/386）
+unzip_bin_dl() {
+    [ -x "$BIN/sbunzip" ] && return 0
+    detect_arch
+    case "$SBA" in
+        linux-amd64) _a=amd64 ;;
+        linux-arm64) _a=arm64 ;;
+        linux-armv7) _a=armv7 ;;
+        linux-386)   _a=386 ;;
+        *) return 1 ;;
+    esac
+    msg "下载内置解包器 sbunzip-linux-$_a"
+    fetch "https://github.com/peter1629/sb/releases/download/v3.15/sbunzip-linux-$_a" "$BIN/.sbunzip" || return 1
+    [ -s "$BIN/.sbunzip" ] || return 1
+    chmod 0755 "$BIN/.sbunzip" && mv -f "$BIN/.sbunzip" "$BIN/sbunzip"
 }
 
 # 选一个能用的订阅服务实现，并记录模式
@@ -298,7 +315,8 @@ install_kernels() {
                 if have unzip; then
                     unzip -o -q "$_dl/x.zip" xray -d "$_dl" || die "Xray 解包失败"
                 else
-                    die "解压 Xray 需要 unzip，但本机没有：apk add unzip 也失败，请手动装 unzip 后重试"
+                    unzip_bin_dl || die "没有 unzip 且 sbunzip 下载失败（网络不通？）"
+                    "$BIN/sbunzip" "$_dl/x.zip" xray "$_dl" || die "sbunzip 解包失败"
                 fi
             fi
         fi
