@@ -1,4 +1,4 @@
-# sb — 四协议面板（Alpine 64MB 起）
+# sb — 四协议面板（Alpine 64MB 起，v2.1）
 
 一条命令装完 **VLESS-XHTTP + AnyTLS + Snell + Hysteria2**，装完直接进面板：装/看/改端口/重启/日志/升级/卸载都在菜单里。
 
@@ -92,4 +92,15 @@ sb --dry-run      # 只生成并校验配置，不动服务
 - Snell 客户端填 `version=4`（v5 线路与 v4 等价）+ `obfs=http, obfs-host=<SNI>`；`--snell-ver 6` 时没有 obfs，改用流量整形。
 - Hysteria2 的 obfs 密码订阅里已带，手动加节点别漏 `obfs-password`。
 - 64MB 实测：sing-box 匿名内存约 9MB、Xray 约 6MB，其余是二进制文件页，内存紧张时内核回收。
-- 服务用 openrc `supervise-daemon` 守护并开机自启；无 init 环境退化为 nohup + pidfile。
+- 服务由脚本自己按 pidfile 拉起/停止，openrc 只负责开机自启（`/etc/init.d/sb`）。
+
+## Alpine 上踩过的坑（v2.1 已修）
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| `sing-box 无法运行` | 官方 `linux-*` 包是 glibc 链接，Alpine 是 musl | 自动改下 `-musl` 包；失败再 `apk add gcompat` |
+| 订阅服务起不来、`httpd: applet not found` | Alpine 基础 busybox 没有 httpd | 自动 `apk add busybox-extras`；无 apk 时用 python3 兜底 |
+| `rc-service` 启动失败 / 卡在 stopping | `need net` 在精简系统上没有 net 服务；supervise-daemon 停止会拿锁 | 改软依赖 `use net`，进程改由脚本自管，单服务 `sb` |
+| 重装后端口被占、新旧实例并存 | 异常退出留下的孤儿进程 | 启动前清理同配置路径的残留进程 |
+
+自检：`sb check`（校验配置）、`sb st`（进程与端口）。

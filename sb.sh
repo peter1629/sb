@@ -1,6 +1,6 @@
 #!/bin/sh
 #==============================================================================
-#  sb 四协议面板  v2.0   ·   Alpine 64MB 起（无 swap）
+#  sb 四协议面板  v2.1   ·   Alpine 64MB 起（无 swap）
 #  VLESS-XHTTP(Xray) + AnyTLS + Snell + Hysteria2(sing-box)
 #
 #  安装（一行，装完直接进面板）：
@@ -18,7 +18,7 @@
 #==============================================================================
 set -u
 
-SCRIPT_VER="2.0"
+SCRIPT_VER="2.1"
 SELF_URL="${SB_SELF_URL:-https://raw.githubusercontent.com/peter1629/sb/main/sb.sh}"
 
 if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then
@@ -66,8 +66,12 @@ need_root() { [ "$(id -u)" = "0" ] || die "请用 root 运行（Alpine 上一般
 # 基础工具
 #------------------------------------------------------------------------------
 rand_hex() { # $1=字节数
-    od -An -tx1 -N "${1:-8}" /dev/urandom 2>/dev/null | tr -d ' \n' \
-      || tr -dc 'a-f0-9' </dev/urandom | head -c "$(( ${1:-8} * 2 ))"
+    _n="${1:-8}"
+    _h=$(od -An -tx1 -N "$_n" /dev/urandom 2>/dev/null | tr -d ' \n')
+    [ -n "$_h" ] || _h=$(tr -dc 'a-f0-9' </dev/urandom 2>/dev/null | head -c "$(( _n * 2 ))")
+    [ -n "$_h" ] || _h=$(date +%s%N 2>/dev/null | tail -c "$(( _n * 2 + 1 ))")
+    [ -n "$_h" ] || _h="$$$(date +%s)"
+    printf '%s' "$_h"
 }
 
 rand_uuid() {
@@ -100,6 +104,21 @@ go_tune() {
 
 has_openrc() { [ -x "$ROOT/sbin/openrc-run" ] && [ -d "$ROOT/run/openrc" ]; }
 
+# Alpine 基础 busybox 不含 httpd（在 busybox-extras 里）
+httpd_cmd() {
+    if command -v httpd >/dev/null 2>&1; then echo "httpd"
+    elif busybox --list 2>/dev/null | grep -qx httpd; then echo "busybox httpd"
+    else echo ""
+    fi
+}
+
+# 没有 httpd 时的退路：python3 目录服务器
+sub_server_cmd() {
+    _h=$(httpd_cmd)
+    if [ -n "$_h" ]; then printf '%s -f -p %s -h %s' "$_h" "$1" "$2"; return; fi
+    if have python3; then printf 'python3 -m http.server %s --bind 0.0.0.0 --directory %s' "$1" "$2"; return; fi
+}
+
 #------------------------------------------------------------------------------
 # 下载（GitHub 直连失败走镜像）
 #------------------------------------------------------------------------------
@@ -126,30 +145,47 @@ latest_tag() { # $1=owner/repo -> 版本号（无 v）
         | sed -e 's/.*"v//' -e 's/"$//'
 }
 
+is_musl() { ls /lib/ld-musl-*.so.1 >/dev/null 2>&1; }
+
 detect_arch() {
+    MUSL_OK=0
     case "$(uname -m)" in
-        x86_64|amd64)   SBA="linux-amd64";  XRA="Xray-linux-64.zip" ;;
-        aarch64|arm64)  SBA="linux-arm64";  XRA="Xray-linux-arm64-v8a.zip" ;;
-        armv7l|armv7)   SBA="linux-armv7";  XRA="Xray-linux-arm32-v7a.zip" ;;
-        armv6l)         SBA="linux-armv6";  XRA="Xray-linux-arm32-v6.zip" ;;
-        i386|i686)      SBA="linux-386";    XRA="Xray-linux-32.zip" ;;
+        x86_64|amd64)   SBA="linux-amd64";  XRA="Xray-linux-64.zip";        MUSL_OK=1 ;;
+        aarch64|arm64)  SBA="linux-arm64";  XRA="Xray-linux-arm64-v8a.zip"; MUSL_OK=1 ;;
+        armv7l|armv7)   SBA="linux-armv7";  XRA="Xray-linux-arm32-v7a.zip"; MUSL_OK=1 ;;
+        armv6l)         SBA="linux-armv6";  XRA="Xray-linux-arm32-v6.zip";  MUSL_OK=0 ;;
+        i386|i686)      SBA="linux-386";    XRA="Xray-linux-32.zip";        MUSL_OK=1 ;;
         *) die "不支持的架构: $(uname -m)" ;;
     esac
+    # Alpine 默认带 musl：官方 linux 包是 glibc 版，必须换 -musl 包
+    SB_ASSET="$SBA"
+    if [ "$MUSL_OK" = 1 ] && is_musl; then
+        SB_ASSET="${SBA}-musl"
+    fi
 }
 
 install_kernels() {
     detect_arch
     mkdir -p "$BIN" "$LOG" "$RUN"
+    # 迁移：旧版 sbservice 三件套换成单服务 sb
+    for _o in sing-box xray sub; do
+        [ -f "$ROOT/etc/init.d/sb-$_o" ] && rc-service "sb-$_o" stop >/dev/null 2>&1
+        rm -f "$ROOT/etc/init.d/sb-$_o"
+    done
 
     if ! have wget && ! have curl; then
         have apk && apk add --no-cache ca-certificates curl >/dev/null 2>&1
     fi
 
     if [ ! -x "$BIN/sing-box" ] || [ "$FORCE" = 1 ]; then
-        msg "下载 sing-box $SB_VER ($SBA)"
+        msg "下载 sing-box $SB_VER ($SB_ASSET)"
         _t=$(mktemp -d)
-        fetch "https://github.com/SagerNet/sing-box/releases/download/v$SB_VER/sing-box-$SB_VER-$SBA.tar.gz" "$_t/sb.tgz" \
-            || die "sing-box 下载失败，检查网络或换 SB_VER"
+        if ! fetch "https://github.com/SagerNet/sing-box/releases/download/v$SB_VER/sing-box-$SB_VER-$SB_ASSET.tar.gz" "$_t/sb.tgz"; then
+            [ "$SB_ASSET" != "$SBA" ] || die "sing-box 下载失败，检查网络或换 SB_VER"
+            msg "musl 包不可用，回退 $SBA"
+            fetch "https://github.com/SagerNet/sing-box/releases/download/v$SB_VER/sing-box-$SB_VER-$SBA.tar.gz" "$_t/sb.tgz" \
+                || die "sing-box 下载失败，检查网络或换 SB_VER"
+        fi
         tar -xzf "$_t/sb.tgz" -C "$_t" || die "sing-box 解包失败"
         _b=$(find "$_t" -type f -name sing-box | head -n1)
         [ -n "$_b" ] || die "包内没有 sing-box"
@@ -171,8 +207,15 @@ install_kernels() {
         rm -rf "$_t"
     fi
 
-    "$BIN/sing-box" version >/dev/null 2>&1 || die "sing-box 无法运行（musl 环境缺 gcompat 时执行 apk add gcompat）"
-    "$BIN/xray" version >/dev/null 2>&1 || die "Xray 无法运行（缺 gcompat 时执行 apk add gcompat）"
+    if ! "$BIN/sing-box" version >/dev/null 2>&1; then
+        if is_musl && have apk; then
+            msg "sing-box 启动失败，尝试补 gcompat 兼容库"
+            apk add --no-cache gcompat >/dev/null 2>&1
+        fi
+        "$BIN/sing-box" version >/dev/null 2>&1 \
+            || die "sing-box 无法运行（$(uname -m) / musl: ${MUSL_OK}，可手动试: apk add gcompat）"
+    fi
+    "$BIN/xray" version >/dev/null 2>&1 || die "Xray 无法运行（可手动试: apk add gcompat）"
 }
 
 #------------------------------------------------------------------------------
@@ -385,93 +428,109 @@ $_goenv
 ulimit -n 8192 2>/dev/null || ulimit -n 4096 2>/dev/null
 exec $BIN/xray run -c $XRAY_ETC/config.json
 EOF
+    _subcmd=$(sub_server_cmd "$P_SUB" "$SUB")
     cat > "$BIN/sb-sub-run" <<EOF
 #!/bin/sh
-exec busybox httpd -f -p $P_SUB -h $SUB
+exec $_subcmd
 EOF
     chmod +x "$BIN/sb-sing-box-run" "$BIN/sb-xray-run" "$BIN/sb-sub-run"
 }
 
-write_init() { # $1=名字 $2=启动器 $3=描述
+write_init() {
     mkdir -p "$ROOT/etc/init.d"
-    if [ -x "$ROOT/sbin/supervise-daemon" ]; then
-        _sup='supervisor="supervise-daemon"
-respawn_delay=5
-respawn_max=0'
-    else
-        _sup='command_background="true"'
-    fi
-    cat > "$ROOT/etc/init.d/sb-$1" <<EOF
+    cat > "$ROOT/etc/init.d/sb" <<EOF
 #!/sbin/openrc-run
-name="sb-$1"
-description="$3"
-command="$2"
-$_sup
-pidfile="/run/sb-$1.pid"
-output_log="$LOG/$1.log"
-error_log="$LOG/$1.log"
+name="sb"
+description="sb 四协议 (xhttp/anytls/snell/hy2)"
 
 depend() {
-    need net
-    after firewall
+    use net
+    after net firewall
+}
+
+start() {
+    ebegin "Starting sb"
+    $BIN/sb boot
+    eend \$?
+}
+
+stop() {
+    ebegin "Stopping sb"
+    $BIN/sb halt
+    eend \$?
+}
+
+status() {
+    ebegin "sb status"
+    $BIN/sb st
+    eend \$?
 }
 EOF
-    chmod +x "$ROOT/etc/init.d/sb-$1"
+    chmod +x "$ROOT/etc/init.d/sb"
 }
 
-svc_do() { # $1=start|stop|restart $2=名字
-    if has_openrc; then
-        rc-service "sb-$2" "$1" >/dev/null 2>&1
-        return $?
+# 自己管进程：不依赖 openrc 的 supervise-daemon，避免 lock 卡死与重复实例
+svc_pid() { cat "$RUN/sb-$1.pid" 2>/dev/null; }
+
+svc_alive() {
+    _p=$(svc_pid "$1")
+    [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null
+}
+
+svc_start() { # $1=名字
+    svc_alive "$1" && return 0
+    [ -x "$BIN/sb-$1-run" ] || return 0
+    nohup "$BIN/sb-$1-run" >> "$LOG/$1.log" 2>&1 &
+    echo $! > "$RUN/sb-$1.pid"
+    sleep 0.3
+    svc_alive "$1"
+}
+
+svc_stop() { # $1=名字
+    _p=$(svc_pid "$1")
+    if [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null; then
+        kill "$_p" 2>/dev/null
+        _i=0
+        while [ "$_i" -lt 15 ] && kill -0 "$_p" 2>/dev/null; do
+            sleep 0.2
+            _i=$((_i+1))
+        done
+        kill -0 "$_p" 2>/dev/null && kill -9 "$_p" 2>/dev/null
     fi
-    _pidf="$RUN/sb-$2.pid"
-    case "$1" in
-        start)
-            if [ -f "$_pidf" ] && kill -0 "$(cat "$_pidf")" 2>/dev/null; then return 0; fi
-            nohup "$BIN/sb-$2-run" >> "$LOG/$2.log" 2>&1 &
-            echo $! > "$_pidf"
-            ;;
-        stop)
-            if [ -f "$_pidf" ]; then
-                _p=$(cat "$_pidf")
-                kill "$_p" 2>/dev/null
-                _i=0; while [ $_i -lt 20 ] && kill -0 "$_p" 2>/dev/null; do sleep 0.2; _i=$((_i+1)); done
-                kill -9 "$_p" 2>/dev/null
-                rm -f "$_pidf"
-            fi
-            ;;
-        restart) sq_stop "$2"; sleep 1; sq_start "$2" ;;
-    esac
+    rm -f "$RUN/sb-$1.pid"
 }
 
-sq_stop()  { svc_do stop "$1"; }
-sq_start() { svc_do start "$1"; }
-
-enable_boot() {
-    has_openrc || return 0
-    for s in sing-box xray; do
-        [ -x "$ROOT/etc/init.d/sb-$s" ] && rc-update add "sb-$s" default >/dev/null 2>&1
-    done
-    if [ "$SUB_ON" = 1 ]; then
-        rc-update add sb-sub default >/dev/null 2>&1
-    fi
-}
-
-disable_boot() {
-    has_openrc || return 0
-    for s in sing-box xray sub; do
-        rc-update del "sb-$s" default >/dev/null 2>&1
+# 清掉旧版本/异常退出留下的同配置进程（pid 文件丢失时也能收拾干净）
+kill_orphans() {
+    for _pat in "$BOX_ETC/config.json" "$XRAY_ETC/config.json" "$SUB"; do
+        ps 2>/dev/null | grep -F "$_pat" | grep -v grep | awk '{print $1}' | while read -r _op; do
+            [ -n "$_op" ] && kill -9 "$_op" 2>/dev/null
+        done
     done
 }
 
 start_all() {
-    sq_start sing-box; sq_start xray
-    if [ "$SUB_ON" = 1 ]; then sq_start sub; fi
-    sleep 1
+    kill_orphans
+    svc_start sing-box
+    svc_start xray
+    if [ "$SUB_ON" = 1 ]; then svc_start sub; fi
+    sleep 0.5
 }
 
 stop_all() {
-    sq_stop sub; sq_stop xray; sq_stop sing-box
+    svc_stop sub
+    svc_stop xray
+    svc_stop sing-box
+}
+
+enable_boot() {
+    has_openrc || return 0
+    [ -x "$ROOT/etc/init.d/sb" ] && rc-update add sb default >/dev/null 2>&1
+}
+
+disable_boot() {
+    has_openrc || return 0
+    rc-update del sb default >/dev/null 2>&1
 }
 
 #------------------------------------------------------------------------------
@@ -613,12 +672,21 @@ do_install() {
     check_conf
     msg "配置校验通过"
 
+    if [ "$SUB_ON" = 1 ] && [ -z "$(httpd_cmd)" ]; then
+        if have apk; then
+            msg "补装 busybox-extras(提供 httpd 订阅服务)"
+            apk add --no-cache busybox-extras >/dev/null 2>&1
+        fi
+        if [ -z "$(sub_server_cmd "$P_SUB" "$SUB")" ]; then
+            warn "系统没有 httpd/python3，订阅改为文件模式"
+            SUB_ON=0
+        fi
+    fi
+
     detect_ip
     save_state
     write_runners
-    write_init sing-box "$BIN/sb-sing-box-run" "sb sing-box (anytls/snell/hy2)"
-    write_init xray "$BIN/sb-xray-run" "sb xray (vless-xhttp)"
-    write_init sub "$BIN/sb-sub-run" "sb subscription http"
+    write_init
 
     if [ "$DRY" = 1 ]; then
         msg "dry-run 完成，配置在 $XRAY_ETC 与 $BOX_ETC"
@@ -665,22 +733,19 @@ print_info() {
 }
 
 do_status() {
-    if has_openrc; then
-        for s in sing-box xray sub; do
-            [ -x "$ROOT/etc/init.d/sb-$s" ] || continue
-            printf '%-10s %s\n' "sb-$s" "$(rc-service "sb-$s" status 2>&1 | tail -n1)"
-        done
-    else
-        for s in sing-box xray sub; do
-            _f="$RUN/sb-$s.pid"
-            if [ -f "$_f" ] && kill -0 "$(cat "$_f")" 2>/dev/null; then
-                printf '%-10s running (pid %s)\n' "sb-$s" "$(cat "$_f")"
-            else
-                printf '%-10s stopped\n' "sb-$s"
-            fi
-        done
+    for s in sing-box xray sub; do
+        if svc_alive "$s"; then
+            printf '%-10s running (pid %s)\n' "sb-$s" "$(svc_pid "$s")"
+        else
+            printf '%-10s stopped\n' "sb-$s"
+        fi
+    done
+    if have ss; then
+        ss -lntup 2>/dev/null | grep -E ":$P_XHTTP|:$P_ANYTLS|:$P_SNELL|:$P_HY2|:$P_SUB" || true
+    elif have netstat; then
+        netstat -lntup 2>/dev/null | grep -E ":$P_XHTTP|:$P_ANYTLS|:$P_SNELL|:$P_HY2|:$P_SUB" || true
     fi
-    if have ss; then ss -lntup 2>/dev/null | grep -E ":$P_XHTTP|:$P_ANYTLS|:$P_SNELL|:$P_HY2|:$P_SUB" ; fi
+    return 0
 }
 
 do_uninstall() {
@@ -689,7 +754,7 @@ do_uninstall() {
     disable_boot
     stop_all
     rm -f "$BIN/sb-sing-box-run" "$BIN/sb-xray-run" "$BIN/sb-sub-run"
-    rm -f "$ROOT/etc/init.d/sb-sing-box" "$ROOT/etc/init.d/sb-xray" "$ROOT/etc/init.d/sb-sub"
+    rm -f "$ROOT/etc/init.d/sb" "$ROOT/etc/init.d/sb-sing-box" "$ROOT/etc/init.d/sb-xray" "$ROOT/etc/init.d/sb-sub"
     rm -rf "$ETC" "$XRAY_ETC" "$BOX_ETC" "$LOG"
     [ -f "$BIN/sb" ] && rm -f "$BIN/sb"
     msg "已卸载（sing-box / xray 二进制保留在 $BIN）"
@@ -720,12 +785,7 @@ ui_clear() { [ -t 1 ] || return 0; clear 2>/dev/null || printf '\033[H\033[2J\03
 ui_rule() { printf '  %s────────────────────────────────────────────────%s\n' "$C_DIM" "$C_RESET"; }
 
 svc_state() { # $1=名字 -> run|stop
-    if has_openrc; then
-        if rc-service "sb-$1" status >/dev/null 2>&1; then echo run; else echo stop; fi
-    else
-        _f="$RUN/sb-$1.pid"
-        if [ -f "$_f" ] && kill -0 "$(cat "$_f")" 2>/dev/null; then echo run; else echo stop; fi
-    fi
+    if svc_alive "$1"; then echo run; else echo stop; fi
 }
 
 pid_of() { [ -f "$RUN/sb-$1.pid" ] && cat "$RUN/sb-$1.pid" 2>/dev/null; }
@@ -813,6 +873,17 @@ p_sub() {
     [ -f "$ENVF" ] || { warn "还没安装，先选 [1]"; return 0; }
     load_state
     SERVER_IP=""
+    if [ "$SUB_ON" = 1 ] && [ -z "$(httpd_cmd)" ]; then
+        if have apk; then
+            msg "补装 busybox-extras(提供 httpd 订阅服务)"
+            apk add --no-cache busybox-extras >/dev/null 2>&1
+        fi
+        if [ -z "$(sub_server_cmd "$P_SUB" "$SUB")" ]; then
+            warn "系统没有 httpd/python3，订阅改为文件模式"
+            SUB_ON=0
+        fi
+    fi
+
     detect_ip
     save_state
     build_subs
@@ -856,10 +927,13 @@ p_status() {
     echo
     if have ss; then
         ss -lntup 2>/dev/null | grep -E ":$P_XHTTP |:$P_ANYTLS |:$P_SNELL |:$P_HY2 |:$P_SUB " | sed 's/^/  /'
+    elif have netstat; then
+        netstat -lntup 2>/dev/null | grep -E ":$P_XHTTP |:$P_ANYTLS |:$P_SNELL |:$P_HY2 |:$P_SUB " | sed 's/^/  /'
     fi
     echo
     printf '  端口 xhttp %s/tcp · anytls %s/tcp · snell %s/udp · hy2 %s/udp · 订阅 %s/tcp\n' \
         "$P_XHTTP" "$P_ANYTLS" "$P_SNELL" "$P_HY2" "$P_SUB"
+    return 0
 }
 
 p_log() {
@@ -987,7 +1061,8 @@ case "$cmd" in
     port)      [ -f "$ENVF" ] || die "还没安装"; load_state; [ -n "$P_ARG" ] || die "用法: sb port 20000"; do_install ;;
     sub)       [ -f "$ENVF" ] || die "还没安装"; load_state; SERVER_IP=""; detect_ip; save_state; build_subs; sub_hint ;;
     res|restart) [ -f "$ENVF" ] || die "还没安装"; load_state; stop_all; start_all; do_status ;;
-    start)     load_state; start_all; do_status ;;
+    start|boot) load_state; start_all; do_status ;;
+    halt)      load_state; stop_all; msg stopped ;;
     stop)      load_state; stop_all; msg stopped ;;
     st|status) load_state; do_status ;;
     check)     p_check ;;
