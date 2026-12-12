@@ -1,6 +1,6 @@
 #!/bin/sh
 #==============================================================================
-#  sb 协议面板  v3.10  ·   3/4 协议可选（Alpine 64MB 可跑 3 协议）
+#  sb 协议面板  v3.11  ·   3/4 协议可选（Alpine 64MB 可跑 3 协议）
 #  VLESS-XHTTP(Xray) + AnyTLS + Snell + Hysteria2(sing-box)
 #
 #  安装（一行，装完直接进面板）：
@@ -18,7 +18,7 @@
 #==============================================================================
 set -u
 
-SCRIPT_VER="3.10"
+SCRIPT_VER="3.11"
 SELF_URL="${SB_SELF_URL:-https://raw.githubusercontent.com/peter1629/sb/main/sb.sh}"
 
 if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then
@@ -739,8 +739,9 @@ proxy-groups:
   - name: $_gname
     type: fallback
     url: http://www.gstatic.com/generate_204
-    interval: 300
-    tolerance: 50
+    interval: 600
+    lazy: true
+    timeout: 5000
     proxies: $_gpx
 EOF
 
@@ -758,8 +759,9 @@ proxy-groups:
   - name: $_gname
     type: fallback
     url: http://www.gstatic.com/generate_204
-    interval: 300
-    tolerance: 50
+    interval: 600
+    lazy: true
+    timeout: 5000
     proxies: $_gpx
 rules:
   - DOMAIN-SUFFIX,cn,DIRECT
