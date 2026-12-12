@@ -1,6 +1,6 @@
 #!/bin/sh
 #==============================================================================
-#  sb 协议面板  v3.11  ·   3/4 协议可选（Alpine 64MB 可跑 3 协议）
+#  sb 协议面板  v3.12  ·   3/4 协议可选（Alpine 64MB 可跑 3 协议）
 #  VLESS-XHTTP(Xray) + AnyTLS + Snell + Hysteria2(sing-box)
 #
 #  安装（一行，装完直接进面板）：
@@ -18,7 +18,7 @@
 #==============================================================================
 set -u
 
-SCRIPT_VER="3.11"
+SCRIPT_VER="3.12"
 SELF_URL="${SB_SELF_URL:-https://raw.githubusercontent.com/peter1629/sb/main/sb.sh}"
 
 if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then
@@ -766,7 +766,26 @@ proxy-groups:
 rules:
   - DOMAIN-SUFFIX,cn,DIRECT
   - DOMAIN-KEYWORD,-cn,DIRECT
-  - GEOIP,CN,DIRECT
+  - DOMAIN-SUFFIX,baidu.com,DIRECT
+  - DOMAIN-SUFFIX,qq.com,DIRECT
+  - DOMAIN-SUFFIX,tencent.com,DIRECT
+  - DOMAIN-SUFFIX,wechat.com,DIRECT
+  - DOMAIN-SUFFIX,taobao.com,DIRECT
+  - DOMAIN-SUFFIX,tmall.com,DIRECT
+  - DOMAIN-SUFFIX,alicdn.com,DIRECT
+  - DOMAIN-SUFFIX,aliyun.com,DIRECT
+  - DOMAIN-SUFFIX,alipay.com,DIRECT
+  - DOMAIN-SUFFIX,jd.com,DIRECT
+  - DOMAIN-SUFFIX,bilibili.com,DIRECT
+  - DOMAIN-SUFFIX,zhihu.com,DIRECT
+  - DOMAIN-SUFFIX,weibo.com,DIRECT
+  - DOMAIN-SUFFIX,douyin.com,DIRECT
+  - DOMAIN-SUFFIX,bytedance.com,DIRECT
+  - DOMAIN-SUFFIX,163.com,DIRECT
+  - DOMAIN-SUFFIX,126.net,DIRECT
+  - DOMAIN-SUFFIX,mi.com,DIRECT
+  - DOMAIN-SUFFIX,huawei.com,DIRECT
+  - DOMAIN-SUFFIX,csdn.net,DIRECT
   - MATCH,$_gname
 EOF
 
