@@ -1,6 +1,6 @@
 #!/bin/sh
 #==============================================================================
-#  sb 协议面板  v3.4   ·   3/4 协议可选（Alpine 64MB 可跑 3 协议）
+#  sb 协议面板  v3.5   ·   3/4 协议可选（Alpine 64MB 可跑 3 协议）
 #  VLESS-XHTTP(Xray) + AnyTLS + Snell + Hysteria2(sing-box)
 #
 #  安装（一行，装完直接进面板）：
@@ -18,7 +18,7 @@
 #==============================================================================
 set -u
 
-SCRIPT_VER="3.4"
+SCRIPT_VER="3.5"
 SELF_URL="${SB_SELF_URL:-https://raw.githubusercontent.com/peter1629/sb/main/sb.sh}"
 
 if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then
@@ -556,10 +556,10 @@ kill_orphans() {
 
 start_all() {
     kill_orphans
+    if [ "$SUB_ON" = 1 ]; then svc_start sub; fi
     if [ "$PROTO" = 3 ]; then
         svc_stop xray
         svc_start sing-box
-        if [ "$SUB_ON" = 1 ]; then svc_start sub; fi
         sleep 0.5
         return 0
     fi
@@ -567,7 +567,6 @@ start_all() {
     # 小内存机器：先让 xray 内存稳定，再起 sing-box，避免同时初始化被 OOM 挑中
     if [ "$(mem_mb)" -le 96 ]; then sleep 3; else sleep 0.3; fi
     svc_start sing-box
-    if [ "$SUB_ON" = 1 ]; then svc_start sub; fi
     sleep 0.5
 }
 
@@ -594,7 +593,8 @@ detect_ip() {
     [ -n "$IP_ARG" ] && { SERVER_IP="$IP_ARG"; return; }
     [ -n "$SERVER_IP" ] && return
     _old="$SERVER_IP"
-    for u in "https://api.ipify.org" "https://ipv4.icanhazip.com" "https://4.ipw.cn"; do
+    for u in "https://api.ipify.org" "https://ipv4.icanhazip.com" "https://ifconfig.me/ip" \
+             "https://api-ipv4.ip.sb/ip" "https://www.cloudflare.com/cdn-cgi/trace" "https://4.ipw.cn"; do
         _r=$( (wget -q -T 8 -O - "$u" 2>/dev/null || curl -fsSL -m 8 "$u" 2>/dev/null) | tr -d ' \r\n' )
         case "$_r" in
             *[0-9].[0-9]*.[0-9]*.[0-9]*) SERVER_IP=$(printf '%s' "$_r" | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | head -n1); return ;;
@@ -726,6 +726,14 @@ sub_hint() {
     fi
 }
 
+sub_selftest() {
+    [ "$SUB_ON" = 1 ] || return 0
+    _u="http://127.0.0.1:$P_SUB/$TOKEN/v2ray.txt"
+    wget -q -T 3 -O /dev/null "$_u" 2>/dev/null && return 0
+    curl -fsS -m 3 -o /dev/null "$_u" 2>/dev/null && return 0
+    return 1
+}
+
 sub_url() {
     [ "$SUB_ON" = 1 ] || return 0
     printf 'http://%s:%s/%s/v2ray.txt\n' "$SERVER_IP" "$P_SUB" "$TOKEN"
@@ -849,6 +857,17 @@ do_install() {
         elif ! svc_alive sub; then
             warn "订阅服务没起来，日志：$LOG/sub.log"
             tail -n 3 "$LOG/sub.log" 2>/dev/null | sed 's/^/    /'
+        fi
+    fi
+    if [ "$SUB_ON" = 1 ]; then
+        if sub_selftest; then
+            ok "订阅自测通过：http://127.0.0.1:$P_SUB/$TOKEN/v2ray.txt"
+        else
+            warn "订阅自测失败：$P_SUB 端口没响应"
+            tail -n 3 "$LOG/sub.log" 2>/dev/null | sed 's/^/    /'
+            if [ "$(mem_mb)" -le 96 ] && [ "$PROTO" = 4 ]; then
+                warn "64MB 跑四协议会把 httpd 挤掉，建议改用 3 协议"
+            fi
         fi
     fi
     if is_private_ip "$SERVER_IP"; then
@@ -1294,7 +1313,8 @@ case "$cmd" in
     install)   do_install ;;
     info|list) print_info ;;
     port)      [ -f "$ENVF" ] || die "还没安装"; load_state; [ -n "$P_ARG" ] || die "用法: sb port 20000"; do_install ;;
-    sub)       [ -f "$ENVF" ] || die "还没安装"; load_state; SERVER_IP=""; detect_ip; save_state; build_subs; sub_hint ;;
+    sub)       [ -f "$ENVF" ] || die "还没安装"; load_state; SERVER_IP=""; detect_ip; save_state; build_subs; sub_hint
+               sub_selftest && ok "订阅自测通过" || warn "订阅自测失败：$P_SUB 端口没响应" ;;
     res|restart) [ -f "$ENVF" ] || die "还没安装"; load_state; stop_all; start_all; do_status ;;
     start|boot) load_state; start_all; do_status ;;
     halt)      load_state; stop_all; msg stopped ;;
