@@ -1,4 +1,4 @@
-# sb — 四协议面板（Alpine 64MB 起，v2.4）
+# sb — 四协议面板（Alpine 64MB 起，v2.5）
 
 一条命令装完 **VLESS-XHTTP + AnyTLS + Snell + Hysteria2**，装完直接进面板：装/看/改端口/重启/日志/升级/卸载都在菜单里。
 
@@ -75,13 +75,14 @@
 - `surge.txt` — Surge / Stash 的 snell 行
 - `links.txt` — 明文分享链接
 
-订阅地址：`http://<IP>:<P+4>/<token>/v2ray.txt`，`--no-sub` 可关掉内置 http 只留文件。
+订阅地址：`http://<IP>:<订阅端口>/<token>/v2ray.txt`，端口默认 `P+4`，可用 `--sub-port 30000` 自选（会存进状态，重装沿用）；`--no-sub` 关掉内置 http 只留文件。
 
 ## 命令行（不想用面板时）
 
 ```sh
 sb install --port 20000 [--ip 1.2.3.4] [--sni www.bing.com] \
-           [--snell-ver 5|6] [--snell-obfs http|none] [--no-sub|--sub] [--new-cert]
+           [--snell-ver 5|6] [--snell-obfs http|none] [--no-sub|--sub] [--new-cert] \
+           [--sub-port 30000] [--lite|--full]
 sb info | sb port 30000 | sb sub | sb res | sb st | sb ups | sb del | sb check | sb update
 sb --dry-run      # 只生成并校验配置，不动服务
 ```

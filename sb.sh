@@ -1,6 +1,6 @@
 #!/bin/sh
 #==============================================================================
-#  sb 四协议面板  v2.4   ·   Alpine 64MB 起（无 swap）
+#  sb 四协议面板  v2.5   ·   Alpine 64MB 起（无 swap）
 #  VLESS-XHTTP(Xray) + AnyTLS + Snell + Hysteria2(sing-box)
 #
 #  安装（一行，装完直接进面板）：
@@ -18,7 +18,7 @@
 #==============================================================================
 set -u
 
-SCRIPT_VER="2.4"
+SCRIPT_VER="2.5"
 SELF_URL="${SB_SELF_URL:-https://raw.githubusercontent.com/peter1629/sb/main/sb.sh}"
 
 if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then
@@ -46,12 +46,12 @@ DEF_PORT=20000
 DEF_SNI="www.bing.com"
 
 DRY=0; NO_SUB=0; SUB_FORCE=0; NEW_CERT=0; FORCE=0; NO_SWAP=0; MODE_ARG=""
-P_ARG=""; IP_ARG=""; SNI_ARG=""; SNELLVER_ARG=""; SNELL_OBFS_ARG=""; UUID_ARG=""
+P_ARG=""; IP_ARG=""; SNI_ARG=""; SNELLVER_ARG=""; SNELL_OBFS_ARG=""; UUID_ARG=""; SUBPORT_ARG=""
 
 # 状态默认值（load 时被 sb.env 覆盖）
 P_XHTTP=""; P_ANYTLS=""; P_SNELL=""; P_HY2=""; P_SUB=""
 UUID=""; XPATH=""; ANY_PW=""; HY2_PW=""; SNELL_PSK=""; SNI=""; SERVER_IP=""
-TOKEN=""; SNELL_VER=5; SNELL_CV=4; SNELL_OBFS="http"; SUB_ON=1; MODE="full"
+TOKEN=""; SNELL_VER=5; SNELL_CV=4; SNELL_OBFS="http"; SUB_ON=1; MODE="full"; SUB_PORT=0
 HY2_OBFS_PW=""; XPAD="100-1000"
 
 msg()  { printf '%s[信息]%s %s\n' "$C_CYAN" "$C_RESET" "$*"; }
@@ -276,6 +276,7 @@ SNELL_VER=$SNELL_VER
 SNELL_OBFS=$SNELL_OBFS
 SUB_ON=$SUB_ON
 MODE=$MODE
+SUB_PORT=$SUB_PORT
 HY2_OBFS_PW=$HY2_OBFS_PW
 SB_VER=$SB_VER
 XR_VER=$XR_VER
@@ -731,7 +732,20 @@ do_install() {
     _p="${P_ARG:-${P_XHTTP:-$DEF_PORT}}"
     case "$_p" in ''|*[!0-9]*) die "端口必须是数字: $_p" ;; esac
     if [ "$_p" -lt 1 ] || [ "$_p" -gt 65530 ]; then die "端口范围 1-65530: $_p"; fi
-    P_XHTTP="$_p"; P_ANYTLS=$((_p+1)); P_SNELL=$((_p+2)); P_HY2=$((_p+3)); P_SUB=$((_p+4))
+    P_XHTTP="$_p"; P_ANYTLS=$((_p+1)); P_SNELL=$((_p+2)); P_HY2=$((_p+3))
+    [ -n "$SUBPORT_ARG" ] && SUB_PORT="$SUBPORT_ARG"
+    case "$SUB_PORT" in ''|*[!0-9]*) SUB_PORT=0 ;; esac
+    if [ "$SUB_PORT" != 0 ]; then
+        if [ "$SUB_PORT" -lt 1 ] || [ "$SUB_PORT" -gt 65535 ]; then die "订阅端口 1-65535: $SUB_PORT"; fi
+        for _u in "$P_XHTTP" "$P_ANYTLS" "$P_SNELL" "$P_HY2"; do
+            [ "$SUB_PORT" = "$_u" ] && die "订阅端口 $SUB_PORT 和协议端口冲突，换一个"
+        done
+        P_SUB="$SUB_PORT"
+    else
+        P_SUB=$((_p+4))
+        [ "$P_SUB" -gt 65535 ] && P_SUB=0
+    fi
+    [ "$P_SUB" = 0 ] && { SUB_ON=0; warn "端口太靠后，订阅服务关闭"; }
 
     # 密钥：已有就保留
     UUID="${UUID_ARG:-${UUID:-$(rand_uuid)}}"
@@ -844,7 +858,7 @@ print_info() {
     printf '      密码 %s   混淆 salamander/%s\n' "$HY2_PW" "$HY2_OBFS_PW"
     ui_rule
     if [ "$SUB_ON" = 1 ]; then
-        printf '  %s订阅%s %s\n' "$C_CYAN" "$C_RESET" "$(sub_url)"
+        printf '  %s订阅%s %s  %s(端口可改: sb install --sub-port 30000)%s\n' "$C_CYAN" "$C_RESET" "$(sub_url)" "$C_DIM" "$C_RESET"
     else
         printf '  %s订阅%s 文件目录 %s/%s/\n' "$C_CYAN" "$C_RESET" "$SUB" "$TOKEN"
     fi
@@ -888,6 +902,8 @@ usage() {
       sb install --port 20000 [--ip 1.2.3.4] [--sni www.bing.com]
                             [--snell-ver 5|6] [--snell-obfs http|none]
                             [--uuid <uuid>] [--no-sub|--sub] [--new-cert]
+                            [--sub-port 30000]   订阅端口（默认起始端口+4）
+                            [--lite|--full]      64MB 单内核 / 四内核模式
       sb info      节点与订阅        sb port 30000  只改起始端口
       sb sub       重建订阅          sb res         重启
       sb st        运行状态          sb ups         升级内核
@@ -979,9 +995,20 @@ ui_menu() {
 
 p_install() { # $1=提示词
     load_state
-    printf '\n  %s（回车沿用 %s，其余端口自动 +1）: ' "${1:-起始端口}" "${P_XHTTP:-20000}"
+    _cur="${P_XHTTP:-20000}"
+    printf '\n  %s（回车沿用 %s，其余端口自动 +1）: ' "${1:-起始端口}" "$_cur"
     read -r _p || return 0
     [ -n "$_p" ] && P_ARG="$_p"
+    case "${_p:-$_cur}" in
+        *[!0-9]*) _base="$_cur" ;;
+        *)        _base="${_p:-$_cur}" ;;
+    esac
+    _def=$((_base + 4))
+    [ "${SUB_PORT:-0}" != 0 ] && _def="$SUB_PORT"
+    [ "$_def" -gt 65535 ] && _def=$((_base + 4))
+    printf '  订阅端口（回车用 %s）: ' "$_def"
+    read -r _s || return 0
+    [ -n "$_s" ] && SUBPORT_ARG="$_s"
     echo
     do_install
 }
@@ -1207,6 +1234,8 @@ while [ $# -gt 0 ]; do
         --sub)       SUB_FORCE=1; shift ;;
         --new-cert)  NEW_CERT=1; shift ;;
         --no-swap)   NO_SWAP=1; shift ;;
+        --sub-port)  SUBPORT_ARG="${2:-}"; shift 2 ;;
+        --sub-port=*) SUBPORT_ARG="${1#*=}"; shift ;;
         --lite)      MODE_ARG="lite"; shift ;;
         --full)      MODE_ARG="full"; shift ;;
         --dry-run)   DRY=1; shift ;;
