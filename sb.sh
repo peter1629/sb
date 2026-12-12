@@ -764,6 +764,8 @@ proxy-groups:
     timeout: 5000
     proxies: $_gpx
 rules:
+  # 订阅地址本身直连，避免客户端在无代理/节点全挂时更新失败
+  - IP-CIDR,$SERVER_IP/32,DIRECT,no-resolve
   - DOMAIN-SUFFIX,cn,DIRECT
   - DOMAIN-KEYWORD,-cn,DIRECT
   - DOMAIN-SUFFIX,baidu.com,DIRECT
