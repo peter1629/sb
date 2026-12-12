@@ -1,6 +1,6 @@
 #!/bin/sh
 #==============================================================================
-#  sb 四协议面板  v2.1   ·   Alpine 64MB 起（无 swap）
+#  sb 四协议面板  v2.2   ·   Alpine 64MB 起（无 swap）
 #  VLESS-XHTTP(Xray) + AnyTLS + Snell + Hysteria2(sing-box)
 #
 #  安装（一行，装完直接进面板）：
@@ -18,7 +18,7 @@
 #==============================================================================
 set -u
 
-SCRIPT_VER="2.1"
+SCRIPT_VER="2.2"
 SELF_URL="${SB_SELF_URL:-https://raw.githubusercontent.com/peter1629/sb/main/sb.sh}"
 
 if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then
@@ -57,7 +57,11 @@ HY2_OBFS_PW=""; XPAD="100-1000"
 msg()  { printf '%s[信息]%s %s\n' "$C_CYAN" "$C_RESET" "$*"; }
 ok()   { printf '%s[成功]%s %s\n' "$C_GRN" "$C_RESET" "$*"; }
 warn() { printf '%s[注意]%s %s\n' "$C_YEL" "$C_RESET" "$*" >&2; }
-die()  { printf '%s[错误]%s %s\n' "$C_RED" "$C_RESET" "$*" >&2; exit 1; }
+die()  {
+    printf '%s[错误]%s %s\n' "$C_RED" "$C_RESET" "$*" >&2
+    [ -d "$LOG" ] && printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG/install.err" 2>/dev/null
+    exit 1
+}
 have() { command -v "$1" >/dev/null 2>&1; }
 
 need_root() { [ "$(id -u)" = "0" ] || die "请用 root 运行（Alpine 上一般就是 root）"; }
@@ -89,16 +93,18 @@ rand_uuid() {
 b64() { base64 2>/dev/null | tr -d '\n'; }
 
 mem_mb() {
+    if [ -n "${SB_MEM_MB:-}" ]; then printf '%s' "$SB_MEM_MB"; return; fi
     awk '/^MemTotal:/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null || echo 128
 }
 
 # 根据内存给出 Go 运行时参数（64MB 也压得住）
 go_tune() {
     _m=$(mem_mb)
-    if   [ "$_m" -le 96 ];  then GOGC_V=25; GOMEM_V="16MiB"
-    elif [ "$_m" -le 192 ]; then GOGC_V=45; GOMEM_V="32MiB"
-    elif [ "$_m" -le 384 ]; then GOGC_V=70; GOMEM_V="64MiB"
-    else                         GOGC_V=100; GOMEM_V=""
+    _c=$(nproc 2>/dev/null || echo 1)
+    if   [ "$_m" -le 96 ];  then GOGC_V=20; GOMEM_V="12MiB"; GOMAX_V=1
+    elif [ "$_m" -le 192 ]; then GOGC_V=40; GOMEM_V="28MiB"; GOMAX_V="$_c"
+    elif [ "$_m" -le 384 ]; then GOGC_V=70; GOMEM_V="64MiB"; GOMAX_V="$_c"
+    else                         GOGC_V=100; GOMEM_V=""; GOMAX_V="$_c"
     fi
 }
 
@@ -124,14 +130,17 @@ sub_server_cmd() {
 #------------------------------------------------------------------------------
 fetch() { # $1=url $2=输出文件
     _u="$1"; _o="$2"
-    for _p in "" "https://ghfast.top/" "https://gh-proxy.com/" "https://ghproxy.net/"; do
+    for _p in "" "https://ghfast.top/" "https://gh-proxy.com/" "https://ghproxy.net/" \
+              "https://gh.llkk.cc/" "https://github.moeyy.xyz/" "https://ghproxy.cc/" "https://gh-proxy.net/"; do
+        _url="${_p}${_u}"
         rm -f "$_o"
         if have wget; then
-            wget -q -T 30 -O "$_o" "${_p}${_u}" 2>/dev/null && [ -s "$_o" ] && return 0
-        elif have curl; then
-            curl -fsSL -m 90 -o "$_o" "${_p}${_u}" 2>/dev/null && [ -s "$_o" ] && return 0
-        else
-            die "系统里没有 wget/curl，先执行: apk add --no-cache ca-certificates"
+            wget -q -T 30 -O "$_o" "$_url" 2>/dev/null && [ -s "$_o" ] && return 0
+            wget -q -T 30 --no-check-certificate -O "$_o" "$_url" 2>/dev/null && [ -s "$_o" ] && return 0
+        fi
+        if have curl; then
+            curl -fsSL -m 90 -o "$_o" "$_url" 2>/dev/null && [ -s "$_o" ] && return 0
+            curl -fsSLk -m 90 -o "$_o" "$_url" 2>/dev/null && [ -s "$_o" ] && return 0
         fi
         [ -s "$_o" ] && [ "$(wc -c <"$_o")" -gt 1024 ] && return 0
     done
@@ -167,7 +176,8 @@ detect_arch() {
 install_kernels() {
     detect_arch
     mkdir -p "$BIN" "$LOG" "$RUN"
-    # 迁移：旧版 sbservice 三件套换成单服务 sb
+
+    # 迁移：旧版三套 openrc 服务
     for _o in sing-box xray sub; do
         [ -f "$ROOT/etc/init.d/sb-$_o" ] && rc-service "sb-$_o" stop >/dev/null 2>&1
         rm -f "$ROOT/etc/init.d/sb-$_o"
@@ -177,35 +187,56 @@ install_kernels() {
         have apk && apk add --no-cache ca-certificates curl >/dev/null 2>&1
     fi
 
-    if [ ! -x "$BIN/sing-box" ] || [ "$FORCE" = 1 ]; then
-        msg "下载 sing-box $SB_VER ($SB_ASSET)"
-        _t=$(mktemp -d)
-        if ! fetch "https://github.com/SagerNet/sing-box/releases/download/v$SB_VER/sing-box-$SB_VER-$SB_ASSET.tar.gz" "$_t/sb.tgz"; then
-            [ "$SB_ASSET" != "$SBA" ] || die "sing-box 下载失败，检查网络或换 SB_VER"
-            msg "musl 包不可用，回退 $SBA"
-            fetch "https://github.com/SagerNet/sing-box/releases/download/v$SB_VER/sing-box-$SB_VER-$SBA.tar.gz" "$_t/sb.tgz" \
-                || die "sing-box 下载失败，检查网络或换 SB_VER"
-        fi
-        tar -xzf "$_t/sb.tgz" -C "$_t" || die "sing-box 解包失败"
-        _b=$(find "$_t" -type f -name sing-box | head -n1)
-        [ -n "$_b" ] || die "包内没有 sing-box"
-        cp -f "$_b" "$BIN/sing-box" && chmod 0755 "$BIN/sing-box"
-        rm -rf "$_t"
+    # 极简系统常常没有 CA，先补上，省得 TLS 一直失败
+    if have apk && [ ! -d /etc/ssl/certs ] && [ ! -f /etc/ssl/cert.pem ]; then
+        apk add --no-cache ca-certificates-bundle >/dev/null 2>&1
     fi
 
+    # 磁盘空间预检：两个内核约 120MB，留点余量
+    _free=$(df -k / 2>/dev/null | awk 'NR==2{print int($4/1024)}')
+    if [ -n "${_free:-}" ] && [ "$_free" -lt 220 ]; then
+        die "磁盘剩余 ${_free}MB，安装需要 ~220MB（df -h / 看看）"
+    fi
+
+    # 临时目录放在目标同盘，绝不占 /tmp（小内存机器 /tmp 常是 tmpfs）
+    _dl="$BIN/.dl"
+    rm -rf "$_dl"
+    mkdir -p "$_dl" || die "无法创建 $_dl"
+
+    if [ ! -x "$BIN/sing-box" ] || [ "$FORCE" = 1 ]; then
+        msg "下载 sing-box $SB_VER ($SB_ASSET)"
+        if ! fetch "https://github.com/SagerNet/sing-box/releases/download/v$SB_VER/sing-box-$SB_VER-$SB_ASSET.tar.gz" "$_dl/sb.tgz"; then
+            if [ "$SB_ASSET" != "$SBA" ]; then
+                msg "musl 包不可用，回退 $SBA"
+                fetch "https://github.com/SagerNet/sing-box/releases/download/v$SB_VER/sing-box-$SB_VER-$SBA.tar.gz" "$_dl/sb.tgz" \
+                    || die "sing-box 下载失败：检查网络或改 SB_VER"
+            else
+                die "sing-box 下载失败：检查网络或改 SB_VER"
+            fi
+        fi
+        tar -xzf "$_dl/sb.tgz" -C "$_dl" || die "sing-box 解包失败（空间不足？df -h 看看）"
+        _b=$(find "$_dl" -type f -name sing-box | head -n1)
+        [ -n "$_b" ] || die "包内没有 sing-box"
+        cp -f "$_b" "$BIN/sing-box" || die "写入 $BIN/sing-box 失败（磁盘满？）"
+        chmod 0755 "$BIN/sing-box"
+        rm -rf "$_dl"
+    fi
+
+    mkdir -p "$_dl"
     if [ ! -x "$BIN/xray" ] || [ "$FORCE" = 1 ]; then
         msg "下载 Xray $XR_VER ($XRA)"
-        _t=$(mktemp -d)
-        fetch "https://github.com/XTLS/Xray-core/releases/download/v$XR_VER/$XRA" "$_t/x.zip" \
-            || die "Xray 下载失败，检查网络或换 XR_VER"
+        fetch "https://github.com/XTLS/Xray-core/releases/download/v$XR_VER/$XRA" "$_dl/x.zip" \
+            || die "Xray 下载失败：检查网络或改 XR_VER"
         if ! have unzip; then
             have apk && apk add --no-cache unzip >/dev/null 2>&1
             have unzip || die "缺少 unzip，先执行 apk add unzip"
         fi
-        unzip -o -q "$_t/x.zip" -d "$_t" || die "Xray 解包失败"
-        cp -f "$_t/xray" "$BIN/xray" && chmod 0755 "$BIN/xray"
-        rm -rf "$_t"
+        unzip -o -q "$_dl/x.zip" xray -d "$_dl" || die "Xray 解包失败（空间不足？）"
+        cp -f "$_dl/xray" "$BIN/xray" || die "写入 $BIN/xray 失败（磁盘满？）"
+        chmod 0755 "$BIN/xray"
+        rm -rf "$_dl"
     fi
+    rm -rf "$_dl"
 
     if ! "$BIN/sing-box" version >/dev/null 2>&1; then
         if is_musl && have apk; then
@@ -213,9 +244,10 @@ install_kernels() {
             apk add --no-cache gcompat >/dev/null 2>&1
         fi
         "$BIN/sing-box" version >/dev/null 2>&1 \
-            || die "sing-box 无法运行（$(uname -m) / musl: ${MUSL_OK}，可手动试: apk add gcompat）"
+            || die "sing-box 无法运行（$(uname -m) musl=$MUSL_OK）：试 apk add gcompat"
     fi
-    "$BIN/xray" version >/dev/null 2>&1 || die "Xray 无法运行（可手动试: apk add gcompat）"
+    "$BIN/xray" version >/dev/null 2>&1 || die "Xray 无法运行：试 apk add gcompat"
+    msg "内核就绪：sing-box $(ls -lh "$BIN/sing-box" 2>/dev/null | awk '{print $5}') · Xray $(ls -lh "$BIN/xray" 2>/dev/null | awk '{print $5}')"
 }
 
 #------------------------------------------------------------------------------
@@ -262,7 +294,7 @@ gen_cert() {
         return 0
     fi
     msg "生成自签证书 (CN=$SNI)"
-    _t=$(mktemp)
+    _t=$(mktemp "$ETC/.cert.XXXXXX" 2>/dev/null) || _t="$ETC/.cert.tmp"
     "$BIN/sing-box" generate tls-keypair "$SNI" > "$_t" 2>/dev/null
     if grep -q "BEGIN CERTIFICATE" "$_t" 2>/dev/null; then
         awk '/BEGIN CERTIFICATE/{f=1} f' "$_t" > "$TLS/cert.pem"
@@ -292,12 +324,13 @@ listen_addr() {
 write_xray_conf() {
     mkdir -p "$XRAY_ETC"
     _la=$(listen_addr)
+    if [ "$(mem_mb)" -le 192 ]; then _BS=32; else _BS=64; fi
     cat > "$XRAY_ETC/config.json" <<EOF
 {
   "log": { "loglevel": "warning", "access": "none" },
   "policy": {
     "levels": {
-      "0": { "handshake": 3, "connIdle": 300, "uplinkOnly": 0, "downlinkOnly": 0, "bufferSize": 64 }
+      "0": { "handshake": 3, "connIdle": 300, "uplinkOnly": 0, "downlinkOnly": 0, "bufferSize": $_BS }
     },
     "system": {
       "statsInboundUplink": false, "statsInboundDownlink": false,
@@ -411,7 +444,8 @@ check_conf() {
 # 启动器 + 服务
 #------------------------------------------------------------------------------
 write_runners() {
-    _goenv="export GOGC=$GOGC_V"
+    _goenv="export GOGC=$GOGC_V
+export GOMAXPROCS=${GOMAX_V:-1}"
     [ -n "$GOMEM_V" ] && _goenv="$_goenv
 export GOMEMLIMIT=$GOMEM_V"
     _goenv="$_goenv
@@ -705,6 +739,13 @@ do_install() {
     enable_boot
     build_subs
     print_info
+
+    _bad=0
+    for _s in sing-box xray; do
+        svc_alive "$_s" || { _bad=1; warn "$_s 没起来，日志末尾："; tail -n 5 "$LOG/$_s.log" 2>/dev/null | sed 's/^/    /'; }
+    done
+    [ "$SUB_ON" = 1 ] && ! svc_alive sub && { _bad=1; warn "订阅服务没起来，日志末尾："; tail -n 5 "$LOG/sub.log" 2>/dev/null | sed 's/^/    /'; }
+    [ "$_bad" = 0 ] && ok "三个服务都在运行（sb st 可复查）"
 }
 
 #------------------------------------------------------------------------------
@@ -848,6 +889,7 @@ ui_menu() {
     printf '  %s【维护】%s\n' "$C_CYAN" "$C_RESET"
     printf '    %s[9]%s 升级内核             %s[10]%s 检查配置\n' "$C_GRN" "$C_RESET" "$C_GRN" "$C_RESET"
     printf '    %s[11]%s 更新脚本            %s[12]%s 卸载\n' "$C_GRN" "$C_RESET" "$C_RED" "$C_RESET"
+    printf '    %s[13]%s 诊断信息（装不上时看这个）\n' "$C_GRN" "$C_RESET"
     printf '\n    %s[0]%s 退出\n' "$C_YEL" "$C_RESET"
 }
 
@@ -999,12 +1041,35 @@ p_uninstall() {
     esac
 }
 
+p_diag() {
+    echo
+    printf '  %s系统%s %s\n' "$C_DIM" "$C_RESET" "$(. /etc/os-release 2>/dev/null; printf '%s' "${PRETTY_NAME:-unknown}")"
+    printf '  %s内核%s %s   %s架构%s %s   %smusl%s %s   %sinit%s %s\n' \
+        "$C_DIM" "$C_RESET" "$(uname -r)" "$C_DIM" "$C_RESET" "$(uname -m)" \
+        "$C_DIM" "$C_RESET" "$(is_musl && echo yes || echo no)" \
+        "$C_DIM" "$C_RESET" "$(has_openrc && echo openrc || echo nohup)"
+    echo
+    printf '  内存 %sMB  磁盘 / 剩余 %s\n' "$(mem_mb)" "$(df -h / 2>/dev/null | awk 'NR==2{print $4}')"
+    df -h / /tmp 2>/dev/null | sed 's/^/  /'
+    echo
+    printf '  %s内核文件%s\n' "$C_DIM" "$C_RESET"
+    ls -lh "$BIN/sing-box" "$BIN/xray" 2>/dev/null | sed 's/^/  /' || echo "  未安装"
+    "$BIN/sing-box" version 2>&1 | head -2 | sed 's/^/  /'
+    "$BIN/xray" version 2>&1 | head -2 | sed 's/^/  /'
+    echo
+    printf '  %s服务%s\n' "$C_DIM" "$C_RESET"
+    do_status | sed 's/^/  /'
+    echo
+    printf '  %s最近错误%s %s/install.err\n' "$C_DIM" "$C_RESET" "$LOG"
+    tail -n 6 "$LOG/install.err" 2>/dev/null | sed 's/^/  /' || echo "  无"
+}
+
 panel() {
     load_state
     while :; do
         ui_header
         ui_menu
-        printf '\n  请输入选项 [0-12]: '
+        printf '\n  请输入选项 [0-13]: '
         read -r _c || exit 0
         case "$_c" in
             1)  p_install "起始端口" ;;
@@ -1019,8 +1084,9 @@ panel() {
             10) p_check ;;
             11) p_update ;;
             12) p_uninstall ;;
+            13) p_diag ;;
             0)  printf '\n  已退出\n'; exit 0 ;;
-            *)  warn "无效输入，请输入 0-12" ;;
+            *)  warn "无效输入，请输入 0-13" ;;
         esac
         printf '\n  按回车返回主菜单...'
         read -r _x || exit 0
@@ -1066,6 +1132,7 @@ case "$cmd" in
     stop)      load_state; stop_all; msg stopped ;;
     st|status) load_state; do_status ;;
     check)     p_check ;;
+    diag)      p_diag ;;
     update)    p_update ;;
     ups|upgrade)
         _v=$(latest_tag SagerNet/sing-box); [ -n "$_v" ] && SB_VER="$_v"
