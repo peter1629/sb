@@ -1,6 +1,6 @@
 #!/bin/sh
 #==============================================================================
-#  sb 四协议面板  v2.3   ·   Alpine 64MB 起（无 swap）
+#  sb 四协议面板  v2.4   ·   Alpine 64MB 起（无 swap）
 #  VLESS-XHTTP(Xray) + AnyTLS + Snell + Hysteria2(sing-box)
 #
 #  安装（一行，装完直接进面板）：
@@ -18,7 +18,7 @@
 #==============================================================================
 set -u
 
-SCRIPT_VER="2.3"
+SCRIPT_VER="2.4"
 SELF_URL="${SB_SELF_URL:-https://raw.githubusercontent.com/peter1629/sb/main/sb.sh}"
 
 if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then
@@ -45,13 +45,13 @@ ENVF="$ETC/sb.env"
 DEF_PORT=20000
 DEF_SNI="www.bing.com"
 
-DRY=0; NO_SUB=0; SUB_FORCE=0; NEW_CERT=0; FORCE=0; NO_SWAP=0
+DRY=0; NO_SUB=0; SUB_FORCE=0; NEW_CERT=0; FORCE=0; NO_SWAP=0; MODE_ARG=""
 P_ARG=""; IP_ARG=""; SNI_ARG=""; SNELLVER_ARG=""; SNELL_OBFS_ARG=""; UUID_ARG=""
 
 # 状态默认值（load 时被 sb.env 覆盖）
 P_XHTTP=""; P_ANYTLS=""; P_SNELL=""; P_HY2=""; P_SUB=""
 UUID=""; XPATH=""; ANY_PW=""; HY2_PW=""; SNELL_PSK=""; SNI=""; SERVER_IP=""
-TOKEN=""; SNELL_VER=5; SNELL_CV=4; SNELL_OBFS="http"; SUB_ON=1
+TOKEN=""; SNELL_VER=5; SNELL_CV=4; SNELL_OBFS="http"; SUB_ON=1; MODE="full"
 HY2_OBFS_PW=""; XPAD="100-1000"
 
 msg()  { printf '%s[信息]%s %s\n' "$C_CYAN" "$C_RESET" "$*"; }
@@ -275,6 +275,7 @@ SNELL_PSK=$SNELL_PSK
 SNELL_VER=$SNELL_VER
 SNELL_OBFS=$SNELL_OBFS
 SUB_ON=$SUB_ON
+MODE=$MODE
 HY2_OBFS_PW=$HY2_OBFS_PW
 SB_VER=$SB_VER
 XR_VER=$XR_VER
@@ -375,6 +376,18 @@ write_box_conf() {
         _snell="\"version\": 5, \"obfs_mode\": \"$SNELL_OBFS\""
         SNELL_CV=4
     fi
+    if [ "$MODE" = lite ]; then
+        _ws_in="    {
+      \"type\": \"vless\",
+      \"tag\": \"vless-ws-in\",
+      \"listen\": \"$_la\",
+      \"listen_port\": $P_XHTTP,
+      \"users\": [ { \"name\": \"u1\", \"uuid\": \"$UUID\" } ],
+      \"transport\": { \"type\": \"ws\", \"path\": \"/$XPATH\" }
+    },"
+    else
+        _ws_in=""
+    fi
     cat > "$BOX_ETC/config.json" <<EOF
 {
   "log": { "level": "warn", "timestamp": true },
@@ -387,6 +400,7 @@ write_box_conf() {
     "strategy": "prefer_ipv4"
   },
   "inbounds": [
+$_ws_in
     {
       "type": "anytls",
       "tag": "anytls-in",
@@ -454,12 +468,14 @@ export GODEBUG=madvdontneed=1"
 #!/bin/sh
 $_goenv
 ulimit -n 8192 2>/dev/null || ulimit -n 4096 2>/dev/null
+echo -500 > /proc/self/oom_score_adj 2>/dev/null || true
 exec $BIN/sing-box run -c $BOX_ETC/config.json
 EOF
     cat > "$BIN/sb-xray-run" <<EOF
 #!/bin/sh
 $_goenv
 ulimit -n 8192 2>/dev/null || ulimit -n 4096 2>/dev/null
+echo -500 > /proc/self/oom_score_adj 2>/dev/null || true
 exec $BIN/xray run -c $XRAY_ETC/config.json
 EOF
     _subcmd=$(sub_server_cmd "$P_SUB" "$SUB")
@@ -569,8 +585,17 @@ kill_orphans() {
 
 start_all() {
     kill_orphans
-    svc_start sing-box
+    if [ "$MODE" = lite ]; then
+        svc_stop xray
+        svc_start sing-box
+        if [ "$SUB_ON" = 1 ]; then svc_start sub; fi
+        sleep 0.5
+        return 0
+    fi
     svc_start xray
+    # 小内存机器：先让 xray 内存稳定，再起 sing-box，避免同时初始化被 OOM 挑中
+    if [ "$(mem_mb)" -le 96 ]; then sleep 3; else sleep 0.3; fi
+    svc_start sing-box
     if [ "$SUB_ON" = 1 ]; then svc_start sub; fi
     sleep 0.5
 }
@@ -622,8 +647,16 @@ build_subs() {
         _sobs_m=""
     fi
 
+    if [ "$MODE" = lite ]; then
+        _vl="vless://$UUID@$SERVER_IP:$P_XHTTP?encryption=none&security=none&type=ws&path=$_xp#$APP-ws"
+        _vl_m="  - {name: $APP-ws, type: vless, server: $SERVER_IP, port: $P_XHTTP, uuid: $UUID, network: ws, ws-opts: {path: \"/$XPATH\"}, udp: true}"
+    else
+        _vl="vless://$UUID@$SERVER_IP:$P_XHTTP?encryption=none&security=none&type=xhttp&path=$_xp&mode=auto#$APP-xhttp"
+        _vl_m="  - {name: $APP-xhttp, type: vless, server: $SERVER_IP, port: $P_XHTTP, uuid: $UUID, network: xhttp, tls: false, udp: true, xhttp-opts: {path: \"/$XPATH\", mode: auto}}"
+    fi
+
     cat > "$_d/links.txt" <<EOF
-vless://$UUID@$SERVER_IP:$P_XHTTP?encryption=none&security=none&type=xhttp&path=$_xp&mode=auto#$APP-xhttp
+$_vl
 anytls://$ANY_PW@$SERVER_IP:$P_ANYTLS?security=tls&sni=$SNI&allowInsecure=1#$APP-anytls
 hysteria2://$HY2_PW@$SERVER_IP:$P_HY2?sni=$SNI&insecure=1&obfs=salamander&obfs-password=$HY2_OBFS_PW#$APP-hy2
 
@@ -636,7 +669,7 @@ EOF
     cat > "$_d/mihomo.yaml" <<EOF
 # mihomo / Clash.Meta（xhttp 需 mihomo 1.19+）
 proxies:
-  - {name: $APP-xhttp, type: vless, server: $SERVER_IP, port: $P_XHTTP, uuid: $UUID, network: xhttp, tls: false, udp: true, xhttp-opts: {path: "/$XPATH", mode: auto}}
+$_vl_m
   - {name: $APP-anytls, type: anytls, server: $SERVER_IP, port: $P_ANYTLS, password: "$ANY_PW", sni: $SNI, skip-cert-verify: true, udp: true}
   - {name: $APP-hy2, type: hysteria2, server: $SERVER_IP, port: $P_HY2, password: "$HY2_PW", sni: $SNI, skip-cert-verify: true, obfs: salamander, obfs-password: "$HY2_OBFS_PW"}
   - {name: $APP-snell, type: snell, server: $SERVER_IP, port: $P_SNELL, psk: "$SNELL_PSK", version: $SNELL_CV$_sobs_m}
@@ -714,8 +747,15 @@ do_install() {
     if [ "$SNELL_VER" = 6 ]; then SNELL_CV=6; SNELL_OBFS="none"; else SNELL_CV=4; fi
     [ "$SNELL_VER" = 6 ] || SNELL_OBFS="${SNELL_OBFS_ARG:-http}"
 
+    if [ -n "$MODE_ARG" ]; then
+        MODE="$MODE_ARG"
+    elif [ ! -f "$ENVF" ] && [ "$(mem_mb)" -le 96 ]; then
+        MODE="lite"
+    fi
+    [ "$MODE" = lite ] || MODE=full
+
     go_tune
-    msg "内存 $(mem_mb)MB → GOGC=$GOGC_V GOMEMLIMIT=${GOMEM_V:-auto}"
+    msg "内存 $(mem_mb)MB · 模式 $MODE → GOGC=$GOGC_V GOMEMLIMIT=${GOMEM_V:-auto}"
 
     if [ "$DRY" != 1 ]; then
         install_kernels
@@ -767,13 +807,18 @@ do_install() {
 
     _bad=0
     for _s in sing-box xray; do
+        case "$_s:$MODE" in xray:lite) continue ;; esac
         svc_alive "$_s" || { _bad=1; warn "$_s 没起来，日志末尾："; tail -n 5 "$LOG/$_s.log" 2>/dev/null | sed 's/^/    /'; }
     done
     [ "$SUB_ON" = 1 ] && ! svc_alive sub && { _bad=1; warn "订阅服务没起来，日志末尾："; tail -n 5 "$LOG/sub.log" 2>/dev/null | sed 's/^/    /'; }
     if [ "$_bad" = 0 ]; then
-        ok "三个服务都在运行（sb st 可复查）"
-    elif [ "$(mem_mb)" -le 96 ] && ! svc_alive sing-box; then
-        warn "64MB 内存放不下两个内核：可 sb lite（只跑 anytls/snell/hy2）或 sb swap（建 swapfile）"
+        if [ "$MODE" = lite ]; then
+            ok "单内核已就绪：ws / anytls / snell / hy2（sb full 可切回四内核）"
+        else
+            ok "三个服务都在运行（sb st 可复查）"
+        fi
+    elif [ "$(mem_mb)" -le 96 ]; then
+        warn "64MB 放不下两个内核：用 sb lite（单内核四节点）或 sb xhttp（只要 xhttp）"
     fi
 }
 
@@ -785,7 +830,11 @@ print_info() {
     load_state
     printf '\n  %s节点信息%s   %s%s%s\n' "$C_CYAN" "$C_RESET" "$C_DIM" "$SERVER_IP" "$C_RESET"
     ui_rule
-    printf '  %s[1] VLESS-XHTTP%s  tcp %s:%s\n' "$C_GRN" "$C_RESET" "$SERVER_IP" "$P_XHTTP"
+    if [ "$MODE" = lite ]; then
+        printf '  %s[1] VLESS-WS%s    tcp %s:%s  %s(64MB 单内核)%s\n' "$C_GRN" "$C_RESET" "$SERVER_IP" "$P_XHTTP" "$C_DIM" "$C_RESET"
+    else
+        printf '  %s[1] VLESS-XHTTP%s  tcp %s:%s\n' "$C_GRN" "$C_RESET" "$SERVER_IP" "$P_XHTTP"
+    fi
     printf '      uuid %s   path /%s\n' "$UUID" "$XPATH"
     printf '  %s[2] AnyTLS%s       tcp %s:%s\n' "$C_GRN" "$C_RESET" "$SERVER_IP" "$P_ANYTLS"
     printf '      密码 %s   sni %s\n' "$ANY_PW" "$SNI"
@@ -900,8 +949,13 @@ BANNER
         printf '  %s服务%s sing-box %s   xray %s   订阅 %s\n' \
             "$C_DIM" "$C_RESET" "$(dot "$(svc_state sing-box)")" \
             "$(dot "$(svc_state xray)")" "$(dot "$(svc_state sub)")"
-        printf '  %s节点%s xhttp %s · anytls %s · snell %s · hy2 %s · 订阅 %s\n' \
-            "$C_DIM" "$C_RESET" "$P_XHTTP" "$P_ANYTLS" "$P_SNELL" "$P_HY2" "$P_SUB"
+        if [ "$MODE" = lite ]; then
+            printf '  %s节点%s ws %s · anytls %s · snell %s · hy2 %s · 订阅 %s  %s(单内核)%s\n' \
+                "$C_DIM" "$C_RESET" "$P_XHTTP" "$P_ANYTLS" "$P_SNELL" "$P_HY2" "$P_SUB" "$C_DIM" "$C_RESET"
+        else
+            printf '  %s节点%s xhttp %s · anytls %s · snell %s · hy2 %s · 订阅 %s\n' \
+                "$C_DIM" "$C_RESET" "$P_XHTTP" "$P_ANYTLS" "$P_SNELL" "$P_HY2" "$P_SUB"
+        fi
     else
         printf '  %s服务%s 未安装，选 %s[1]%s 开始\n' "$C_DIM" "$C_RESET" "$C_GRN" "$C_RESET"
     fi
@@ -1073,14 +1127,9 @@ p_uninstall() {
 
 p_lite() {
     [ -f "$ENVF" ] || { warn "还没安装，先选 [1]"; return 0; }
-    load_state
     echo
-    svc_stop xray
-    svc_start sing-box
-    [ "$SUB_ON" = 1 ] && svc_start sub
-    ok "已切到单内核：anytls / snell / hy2（xhttp 暂停）"
-    printf '  恢复四协议：sb full\n'
-    do_status
+    MODE_ARG=lite
+    do_install
 }
 
 p_diag() {
@@ -1158,6 +1207,8 @@ while [ $# -gt 0 ]; do
         --sub)       SUB_FORCE=1; shift ;;
         --new-cert)  NEW_CERT=1; shift ;;
         --no-swap)   NO_SWAP=1; shift ;;
+        --lite)      MODE_ARG="lite"; shift ;;
+        --full)      MODE_ARG="full"; shift ;;
         --dry-run)   DRY=1; shift ;;
         [0-9]*)      P_ARG="$1"; shift ;;
         -h|--help)   usage; exit 0 ;;
@@ -1176,8 +1227,8 @@ case "$cmd" in
     stop)      load_state; stop_all; msg stopped ;;
     st|status) load_state; do_status ;;
     check)     p_check ;;
-    lite)      load_state; svc_stop xray; svc_start sing-box; [ "$SUB_ON" = 1 ] && svc_start sub; ok "已切到单内核（anytls/snell/hy2）"; do_status ;;
-    full)      load_state; start_all; do_status ;;
+    lite)      MODE_ARG=lite; do_install ;;
+    full)      MODE_ARG=full; do_install ;;
     xhttp)     load_state; svc_stop sing-box; svc_start xray; ok "已切到单内核：仅 xhttp"; do_status ;;
     swap)      setup_swap; swapon -s 2>/dev/null | tail -n2 ;;
     diag)      p_diag ;;
