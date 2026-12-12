@@ -1,6 +1,6 @@
 #!/bin/sh
 #==============================================================================
-#  sb 协议面板  v3.14  ·   3/4 协议可选（Alpine 64MB 可跑 3 协议）
+#  sb 协议面板  v3.15  ·   3/4 协议可选（Alpine 64MB 可跑 3 协议）
 #  VLESS-XHTTP(Xray) + AnyTLS + Snell + Hysteria2(sing-box)
 #
 #  安装（一行，装完直接进面板）：
@@ -18,7 +18,7 @@
 #==============================================================================
 set -u
 
-SCRIPT_VER="3.14"
+SCRIPT_VER="3.15"
 SELF_URL="${SB_SELF_URL:-https://raw.githubusercontent.com/peter1629/sb/main/sb.sh}"
 
 if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then
@@ -139,7 +139,7 @@ sub_bin_dl() {
         *) return 1 ;;
     esac
     msg "下载内置订阅服务 sbsub-linux-$_a"
-    fetch "https://github.com/peter1629/sb/releases/latest/download/sbsub-linux-$_a" "$BIN/.sbsub" || return 1
+    fetch "https://github.com/peter1629/sb/releases/download/v3.8/sbsub-linux-$_a" "$BIN/.sbsub" || return 1
     [ -s "$BIN/.sbsub" ] || return 1
     chmod 0755 "$BIN/.sbsub" && mv -f "$BIN/.sbsub" "$BIN/sbsub"
 }
@@ -268,17 +268,42 @@ install_kernels() {
     fi
     mkdir -p "$_dl"
     if [ "$PROTO" = 4 ] && { [ ! -x "$BIN/xray" ] || [ "$FORCE" = 1 ]; }; then
-        msg "下载 Xray $XR_VER ($XRA)"
-        fetch "https://github.com/XTLS/Xray-core/releases/download/v$XR_VER/$XRA" "$_dl/x.zip" \
-            || die "Xray 下载失败：检查网络或改 XR_VER"
-        if ! have unzip; then
-            have apk && apk add --no-cache unzip >/dev/null 2>&1
-            have unzip || die "缺少 unzip，先执行 apk add unzip"
+        msg "下载 Xray $XR_VER"
+        _got=0
+        _xa=""
+        case "$SBA" in
+            linux-amd64) _xa=amd64 ;;
+            linux-arm64) _xa=arm64 ;;
+        esac
+        # 优先拿裸二进制（目标机可能没有 unzip）
+        if [ -n "$_xa" ] && fetch "https://github.com/peter1629/sb/releases/download/v3.15/xray-linux-$_xa" "$_dl/xray.bin"; then
+            if [ -s "$_dl/xray.bin" ] && [ "$(wc -c <"$_dl/xray.bin")" -gt 5000000 ]; then
+                chmod 0755 "$_dl/xray.bin"
+                if "$_dl/xray.bin" version >/dev/null 2>&1; then
+                    mv -f "$_dl/xray.bin" "$_dl/xray"
+                    _got=1
+                fi
+            fi
         fi
-        unzip -o -q "$_dl/x.zip" xray -d "$_dl" || die "Xray 解包失败（空间不足？）"
+        # 回退：官方 zip
+        if [ "$_got" = 0 ]; then
+            fetch "https://github.com/XTLS/Xray-core/releases/download/v$XR_VER/$XRA" "$_dl/x.zip" \
+                || die "Xray 下载失败：检查网络"
+            if have unzip; then
+                unzip -o -q "$_dl/x.zip" xray -d "$_dl" || die "Xray 解包失败"
+            elif busybox --list 2>/dev/null | grep -qx unzip; then
+                busybox unzip -o -q "$_dl/x.zip" xray -d "$_dl" || die "Xray 解包失败"
+            else
+                have apk && apk add --no-cache unzip >/dev/null 2>&1
+                if have unzip; then
+                    unzip -o -q "$_dl/x.zip" xray -d "$_dl" || die "Xray 解包失败"
+                else
+                    die "解压 Xray 需要 unzip，但本机没有：apk add unzip 也失败，请手动装 unzip 后重试"
+                fi
+            fi
+        fi
         cp -f "$_dl/xray" "$BIN/xray" || die "写入 $BIN/xray 失败（磁盘满？）"
         chmod 0755 "$BIN/xray"
-        rm -rf "$_dl"
     fi
     rm -rf "$_dl"
 
