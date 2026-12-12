@@ -20,6 +20,8 @@ set -u
 
 SCRIPT_VER="3.16"
 SELF_URL="${SB_SELF_URL:-https://raw.githubusercontent.com/peter1629/sb/main/sb.sh}"
+SB_ASSET_BASE="${SB_ASSET_BASE:-https://github.com/peter1629/sb/releases/download/v3.15}"
+SB_SUB_BASE="${SB_SUB_BASE:-https://github.com/peter1629/sb/releases/download/v3.8}"
 
 if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then
     C_RESET=$(printf '\033[0m');  C_RED=$(printf '\033[1;31m')
@@ -139,7 +141,7 @@ sub_bin_dl() {
         *) return 1 ;;
     esac
     msg "下载内置订阅服务 sbsub-linux-$_a"
-    fetch "https://github.com/peter1629/sb/releases/download/v3.8/sbsub-linux-$_a" "$BIN/.sbsub" || return 1
+    fetch "$SB_SUB_BASE/sbsub-linux-$_a" "$BIN/.sbsub" 120 4 || return 1
     [ -s "$BIN/.sbsub" ] || return 1
     chmod 0755 "$BIN/.sbsub" && mv -f "$BIN/.sbsub" "$BIN/sbsub"
 }
@@ -186,21 +188,23 @@ ensure_sub_server() {
 #------------------------------------------------------------------------------
 # 下载（GitHub 直连失败走镜像）
 #------------------------------------------------------------------------------
-fetch() { # $1=url $2=输出文件
-    _u="$1"; _o="$2"
+fetch() { # $1=url $2=输出文件 [$3=单次超时秒] [$4=最多尝试几个源]
+    _u="$1"; _o="$2"; _t="${3:-90}"; _max="${4:-8}"; _i=0
     for _p in "" "https://ghfast.top/" "https://gh-proxy.com/" "https://ghproxy.net/" \
               "https://gh.llkk.cc/" "https://github.moeyy.xyz/" "https://ghproxy.cc/" "https://gh-proxy.net/"; do
+        _i=$((_i+1))
+        [ "$_i" -gt "$_max" ] && break
         _url="${_p}${_u}"
         rm -f "$_o"
         if have wget; then
-            wget -q -T 30 -O "$_o" "$_url" 2>/dev/null && [ -s "$_o" ] && return 0
-            wget -q -T 30 --no-check-certificate -O "$_o" "$_url" 2>/dev/null && [ -s "$_o" ] && return 0
+            wget -q -T "$_t" -O "$_o" "$_url" 2>/dev/null && [ -s "$_o" ] && return 0
+            wget -q -T "$_t" --no-check-certificate -O "$_o" "$_url" 2>/dev/null && [ -s "$_o" ] && return 0
         fi
         if have curl; then
-            curl -fsSL -m 90 -o "$_o" "$_url" 2>/dev/null && [ -s "$_o" ] && return 0
-            curl -fsSLk -m 90 -o "$_o" "$_url" 2>/dev/null && [ -s "$_o" ] && return 0
+            curl -fsSL -m "$_t" -o "$_o" "$_url" 2>/dev/null && [ -s "$_o" ] && return 0
+            curl -fsSLk -m "$_t" -o "$_o" "$_url" 2>/dev/null && [ -s "$_o" ] && return 0
         fi
-        [ -s "$_o" ] && [ "$(wc -c <"$_o")" -gt 1024 ] && return 0
+        rm -f "$_o"
     done
     return 1
 }
@@ -263,10 +267,10 @@ install_kernels() {
 
     if [ ! -x "$BIN/sing-box" ] || [ "$FORCE" = 1 ]; then
         msg "下载 sing-box $SB_VER ($SB_ASSET)"
-        if ! fetch "https://github.com/SagerNet/sing-box/releases/download/v$SB_VER/sing-box-$SB_VER-$SB_ASSET.tar.gz" "$_dl/sb.tgz"; then
+        if ! fetch "https://github.com/SagerNet/sing-box/releases/download/v$SB_VER/sing-box-$SB_VER-$SB_ASSET.tar.gz" "$_dl/sb.tgz" 300 4; then
             if [ "$SB_ASSET" != "$SBA" ]; then
                 msg "musl 包不可用，回退 $SBA"
-                fetch "https://github.com/SagerNet/sing-box/releases/download/v$SB_VER/sing-box-$SB_VER-$SBA.tar.gz" "$_dl/sb.tgz" \
+                fetch "https://github.com/SagerNet/sing-box/releases/download/v$SB_VER/sing-box-$SB_VER-$SBA.tar.gz" "$_dl/sb.tgz" 300 4 \
                     || die "sing-box 下载失败：检查网络或改 SB_VER"
             else
                 die "sing-box 下载失败：检查网络或改 SB_VER"
@@ -293,7 +297,7 @@ install_kernels() {
             linux-arm64) _xa=arm64 ;;
         esac
         # 优先拿裸二进制（目标机可能没有 unzip）
-        if [ -n "$_xa" ] && fetch "https://github.com/peter1629/sb/releases/download/v3.15/xray-linux-$_xa" "$_dl/xray.bin"; then
+        if [ -n "$_xa" ] && fetch "$SB_ASSET_BASE/xray-linux-$_xa" "$_dl/xray.bin" 300 4; then
             if [ -s "$_dl/xray.bin" ] && [ "$(wc -c <"$_dl/xray.bin")" -gt 5000000 ]; then
                 chmod 0755 "$_dl/xray.bin"
                 if "$_dl/xray.bin" version >/dev/null 2>&1; then
@@ -304,7 +308,7 @@ install_kernels() {
         fi
         # 回退：官方 zip
         if [ "$_got" = 0 ]; then
-            fetch "https://github.com/XTLS/Xray-core/releases/download/v$XR_VER/$XRA" "$_dl/x.zip" \
+            fetch "https://github.com/XTLS/Xray-core/releases/download/v$XR_VER/$XRA" "$_dl/x.zip" 300 4 \
                 || die "Xray 下载失败：检查网络"
             if have unzip; then
                 unzip -o -q "$_dl/x.zip" xray -d "$_dl" || die "Xray 解包失败"
