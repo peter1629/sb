@@ -1,31 +1,55 @@
-# sb — Alpine 64MB 四协议小钢炮
+# sb — 四协议面板（Alpine 64MB 起）
 
-一条命令装完 **VLESS-XHTTP + AnyTLS + Snell + Hysteria2**，端口连续、订阅带本机 IP、四个协议都开各自能开的混淆。
+一条命令装完 **VLESS-XHTTP + AnyTLS + Snell + Hysteria2**，装完直接进面板：装/看/改端口/重启/日志/升级/卸载都在菜单里。
 
-- 目标系统：Alpine（musl），也适用于 Debian/Ubuntu 等任意带 `sh` 的发行版
-- 目标内存：64MB 起，自动按内存调 Go 运行时参数，不依赖 swap
+- 目标系统：Alpine（musl），Debian/Ubuntu 等任意 `sh` 环境也能跑
+- 目标内存：64MB 起（无 swap），按内存自动调 Go 运行时参数
 - 架构：x86_64 / aarch64 / armv7 / armv6 / i386
-- 内核：Xray（xhttp）+ sing-box 1.14+（anytls / snell / hy2），一次安装，一套端口与订阅
+- 内核：Xray（xhttp）+ sing-box 1.14+（anytls / snell / hy2），一次安装、一套端口与订阅
 
 ## 安装
 
 ```sh
-wget -O sb.sh https://raw.githubusercontent.com/peter1629/sb/main/sb.sh
-sh sb.sh install --port 20000
+(curl -LfsS https://raw.githubusercontent.com/peter1629/sb/main/sb.sh \
+  -o /usr/local/bin/sb || wget -q -O /usr/local/bin/sb \
+  https://raw.githubusercontent.com/peter1629/sb/main/sb.sh) \
+&& chmod +x /usr/local/bin/sb && sb
 ```
 
-装完会打印四个节点和订阅地址，同时生成 `sb` 命令：
+再执行一次 `sb` 随时回到面板。
 
-```sh
-sb            # 菜单
-sb info       # 节点 + 订阅
-sb port 30000 # 只改起始端口，其余自动 +1
-sb sub        # 重新探测 IP 并重建订阅
-sb res        # 重启
-sb st         # 状态
-sb ups        # 升级内核到最新
-sb del        # 卸载
+## 面板
+
 ```
+   ____  ____        VLESS-XHTTP · AnyTLS
+  / ___|| __ )       Snell       · Hysteria2
+  \___ \|  _ \
+   ___) | |_) |
+  |____/|____/
+
+  四协议面板 v2.0     64MB 起 · 无 swap
+  ────────────────────────────────────────────────
+  系统 Alpine Linux v3.21    内存 64MB    模式 openrc
+  内核 sing-box 1.14.9 · Xray 26.11.9
+  服务 sing-box ● 运行   xray ● 运行   订阅 ● 运行
+  节点 xhttp 20000 · anytls 20001 · snell 20002 · hy2 20003 · 订阅 20004
+  ────────────────────────────────────────────────
+
+  【节点】
+    [1] 一键安装 / 重装      [2] 查看节点与订阅
+    [3] 修改起始端口         [4] 重新生成订阅
+  【服务】
+    [5] 重启服务             [6] 停止服务
+    [7] 运行状态             [8] 查看日志
+  【维护】
+    [9] 升级内核             [10] 检查配置
+    [11] 更新脚本            [12] 卸载
+```
+
+- `[1]` 只需填起始端口，其余端口自动 +1，密钥/证书已存在则复用
+- `[7]` 看服务状态、pid、匿名内存占用、监听端口
+- `[9]` 拉 GitHub 最新 sing-box / Xray 重装，密钥不变
+- `[11]` 从本仓库拉最新脚本覆盖 `/usr/local/bin/sb`
 
 ## 端口规则
 
@@ -43,34 +67,29 @@ sb del        # 卸载
 
 ## 订阅
 
-安装时自动探测公网 IP，生成到 `/etc/sb/sub/<token>/`：
+安装时探测公网 IP，生成到 `/etc/sb/sub/<token>/`：
 
 - `v2ray.txt` — base64，v2rayN / v2rayNG / NekoBox 直接导入
 - `mihomo.yaml` — mihomo / Clash.Meta（xhttp 需 mihomo 1.19+）
-- `singbox.json` — sing-box 客户端 outbounds（anytls / snell / hy2）
+- `singbox.json` — sing-box 客户端 outbounds
 - `surge.txt` — Surge / Stash 的 snell 行
 - `links.txt` — 明文分享链接
 
-订阅地址形如 `http://<IP>:<P+4>/<token>/v2ray.txt`，可用 `--no-sub` 关掉内置 http 服务只留文件。
+订阅地址：`http://<IP>:<P+4>/<token>/v2ray.txt`，`--no-sub` 可关掉内置 http 只留文件。
 
-## 常用参数
+## 命令行（不想用面板时）
 
-```
---port 20000        起始端口（默认 20000）
---ip 1.2.3.4        固定订阅里的服务器 IP（默认自动探测）
---sni www.bing.com  TLS 证书 CN 与伪装域名
---snell-ver 5|6     snell 版本，v5 有 obfs，v6 是流量整形
---snell-obfs http|none
---uuid <uuid>       固定 UUID
---no-sub / --sub    关闭 / 开启内置订阅服务
---new-cert          重新生成自签证书
---dry-run           只生成并校验配置，不动服务
+```sh
+sb install --port 20000 [--ip 1.2.3.4] [--sni www.bing.com] \
+           [--snell-ver 5|6] [--snell-obfs http|none] [--no-sub|--sub] [--new-cert]
+sb info | sb port 30000 | sb sub | sb res | sb st | sb ups | sb del | sb check | sb update
+sb --dry-run      # 只生成并校验配置，不动服务
 ```
 
 ## 说明
 
-- xhttp 走明文（`security: none`），配 CDN 可直接用；要上 TLS 把 Xray 里的 `security` 改成 `tls` 并补证书。
-- Snell 客户端填 `version=4`（v5 线路与 v4 等价）+ `obfs=http, obfs-host=<SNI>`；`--snell-ver 6` 时没有 obfs。
-- Hysteria2 的 obfs 密码在订阅里已带，手动添加节点时别漏 `obfs-password`。
+- xhttp 走明文（`security: none`），配 CDN 可直接用；要上 TLS 把 Xray 配置里的 `security` 改成 `tls` 并补证书。
+- Snell 客户端填 `version=4`（v5 线路与 v4 等价）+ `obfs=http, obfs-host=<SNI>`；`--snell-ver 6` 时没有 obfs，改用流量整形。
+- Hysteria2 的 obfs 密码订阅里已带，手动加节点别漏 `obfs-password`。
 - 64MB 实测：sing-box 匿名内存约 9MB、Xray 约 6MB，其余是二进制文件页，内存紧张时内核回收。
-- 服务用 openrc `supervise-daemon` 守护并开机自启；没有 init 的环境退化为 nohup + pidfile。
+- 服务用 openrc `supervise-daemon` 守护并开机自启；无 init 环境退化为 nohup + pidfile。

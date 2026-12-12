@@ -1,20 +1,33 @@
 #!/bin/sh
 #==============================================================================
-# sb.sh  v1.0   Alpine 64MB 四协议小钢炮
-#   VLESS-XHTTP(Xray) + AnyTLS + Snell + Hysteria2(sing-box)
+#  sb 四协议面板  v2.0   ·   Alpine 64MB 起（无 swap）
+#  VLESS-XHTTP(Xray) + AnyTLS + Snell + Hysteria2(sing-box)
 #
-#   一条命令装完四个协议，端口连续：P(xhttp) P+1(anytls) P+2(snell) P+3(hy2)
-#   订阅用本机公网 IP 生成，内置 tiny http 订阅服务（可选）
+#  安装（一行，装完直接进面板）：
+#    (curl -LfsS https://raw.githubusercontent.com/peter1629/sb/main/sb.sh \
+#       -o /usr/local/bin/sb || wget -q -O /usr/local/bin/sb \
+#       https://raw.githubusercontent.com/peter1629/sb/main/sb.sh) \
+#     && chmod +x /usr/local/bin/sb && sb
 #
-#   用法：
-#     sh sb.sh install --port 20000          # 安装（默认端口 20000）
-#     sh sb.sh install --port 20000 --ip 1.2.3.4 --sni www.bing.com
-#     sb info | sb port 30000 | sb res | sb sub | sb st | sb del | sb ups
+#  面板：sb            装/看/改端口/重启/日志/升级/卸载
+#  命令：sb install --port 20000     sb info     sb port 30000
+#        sb sub      sb res      sb st      sb ups      sb del
 #
-#   说明：xhttp 只有 Xray 内核支持，anytls/snell/hy2 由 sing-box 承担，
-#         两个内核同一次安装、同一套端口与订阅，不需要单独为 xhttp 装一套。
+#  端口：P(xhttp) P+1(anytls) P+2(snell/udp) P+3(hy2/udp) P+4(订阅http)
+#  混淆：xhttp 填充 / snell obfs=http / hy2 salamander / anytls padding
 #==============================================================================
 set -u
+
+SCRIPT_VER="2.0"
+SELF_URL="${SB_SELF_URL:-https://raw.githubusercontent.com/peter1629/sb/main/sb.sh}"
+
+if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then
+    C_RESET=$(printf '\033[0m');  C_RED=$(printf '\033[1;31m')
+    C_GRN=$(printf '\033[1;32m'); C_YEL=$(printf '\033[1;33m')
+    C_CYAN=$(printf '\033[1;36m'); C_DIM=$(printf '\033[2m')
+else
+    C_RESET=""; C_RED=""; C_GRN=""; C_YEL=""; C_CYAN=""; C_DIM=""
+fi
 
 APP="sb"
 SB_VER="${SB_VER:-1.14.9}"
@@ -41,9 +54,10 @@ UUID=""; XPATH=""; ANY_PW=""; HY2_PW=""; SNELL_PSK=""; SNI=""; SERVER_IP=""
 TOKEN=""; SNELL_VER=5; SNELL_CV=4; SNELL_OBFS="http"; SUB_ON=1
 HY2_OBFS_PW=""; XPAD="100-1000"
 
-msg()  { printf '%s\n' "$*"; }
-warn() { printf '! %s\n' "$*" >&2; }
-die()  { printf 'x %s\n' "$*" >&2; exit 1; }
+msg()  { printf '%s[信息]%s %s\n' "$C_CYAN" "$C_RESET" "$*"; }
+ok()   { printf '%s[成功]%s %s\n' "$C_GRN" "$C_RESET" "$*"; }
+warn() { printf '%s[注意]%s %s\n' "$C_YEL" "$C_RESET" "$*" >&2; }
+die()  { printf '%s[错误]%s %s\n' "$C_RED" "$C_RESET" "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
 need_root() { [ "$(id -u)" = "0" ] || die "请用 root 运行（Alpine 上一般就是 root）"; }
@@ -132,7 +146,7 @@ install_kernels() {
     fi
 
     if [ ! -x "$BIN/sing-box" ] || [ "$FORCE" = 1 ]; then
-        msg "· 下载 sing-box $SB_VER ($SBA)"
+        msg "下载 sing-box $SB_VER ($SBA)"
         _t=$(mktemp -d)
         fetch "https://github.com/SagerNet/sing-box/releases/download/v$SB_VER/sing-box-$SB_VER-$SBA.tar.gz" "$_t/sb.tgz" \
             || die "sing-box 下载失败，检查网络或换 SB_VER"
@@ -144,7 +158,7 @@ install_kernels() {
     fi
 
     if [ ! -x "$BIN/xray" ] || [ "$FORCE" = 1 ]; then
-        msg "· 下载 Xray $XR_VER ($XRA)"
+        msg "下载 Xray $XR_VER ($XRA)"
         _t=$(mktemp -d)
         fetch "https://github.com/XTLS/Xray-core/releases/download/v$XR_VER/$XRA" "$_t/x.zip" \
             || die "Xray 下载失败，检查网络或换 XR_VER"
@@ -204,7 +218,7 @@ gen_cert() {
     if [ -s "$TLS/cert.pem" ] && [ -s "$TLS/key.pem" ] && [ "$NEW_CERT" != 1 ]; then
         return 0
     fi
-    msg "· 生成自签证书 (CN=$SNI)"
+    msg "生成自签证书 (CN=$SNI)"
     _t=$(mktemp)
     "$BIN/sing-box" generate tls-keypair "$SNI" > "$_t" 2>/dev/null
     if grep -q "BEGIN CERTIFICATE" "$_t" 2>/dev/null; then
@@ -597,7 +611,7 @@ do_install() {
     write_xray_conf
     write_box_conf
     check_conf
-    msg "· 配置校验通过"
+    msg "配置校验通过"
 
     detect_ip
     save_state
@@ -607,7 +621,7 @@ do_install() {
     write_init sub "$BIN/sb-sub-run" "sb subscription http"
 
     if [ "$DRY" = 1 ]; then
-        msg "· dry-run 完成，配置在 $XRAY_ETC 与 $BOX_ETC"
+        msg "dry-run 完成，配置在 $XRAY_ETC 与 $BOX_ETC"
         build_subs
         print_info
         return 0
@@ -615,7 +629,7 @@ do_install() {
 
     if [ -f "$0" ] && [ "$0" != "$BIN/sb" ]; then
         cp -f "$0" "$BIN/sb" 2>/dev/null && chmod 0755 "$BIN/sb" \
-            && msg "· 已安装命令: sb（sb info / sb res / sb del）"
+            && msg "已安装命令: sb（sb info / sb res / sb del）"
     fi
 
     stop_all
@@ -631,25 +645,23 @@ do_install() {
 print_info() {
     [ -f "$ENVF" ] || { warn "还没安装，先执行: sb install --port 20000"; return 1; }
     load_state
-    echo "============================================================"
-    echo " sb 四协议节点        IP: $SERVER_IP"
-    echo "------------------------------------------------------------"
-    printf ' 1) VLESS-XHTTP  tcp  %-15s 端口 %s\n' "$SERVER_IP" "$P_XHTTP"
-    echo "    uuid : $UUID    path: /$XPATH    传输: 明文无 TLS"
-    printf ' 2) AnyTLS       tcp  %-15s 端口 %s\n' "$SERVER_IP" "$P_ANYTLS"
-    echo "    密码 : $ANY_PW    sni: $SNI（自签，跳过证书校验）"
-    printf ' 3) Snell v%s    udp  %-15s 端口 %s\n' "$SNELL_VER" "$SERVER_IP" "$P_SNELL"
-    echo "    psk  : $SNELL_PSK    混淆: $SNELL_OBFS (客户端填 version=$SNELL_CV)"
-    printf ' 4) Hysteria2    udp  %-15s 端口 %s\n' "$SERVER_IP" "$P_HY2"
-    echo "    密码 : $HY2_PW    sni: $SNI（自签）  obfs: salamander/$HY2_OBFS_PW"
-    echo "------------------------------------------------------------"
-    if [ "$SUB_ON" != 1 ]; then
-        echo " 订阅文件: $SUB/$TOKEN/  (v2ray.txt / mihomo.yaml / singbox.json)"
+    printf '\n  %s节点信息%s   %s%s%s\n' "$C_CYAN" "$C_RESET" "$C_DIM" "$SERVER_IP" "$C_RESET"
+    ui_rule
+    printf '  %s[1] VLESS-XHTTP%s  tcp %s:%s\n' "$C_GRN" "$C_RESET" "$SERVER_IP" "$P_XHTTP"
+    printf '      uuid %s   path /%s\n' "$UUID" "$XPATH"
+    printf '  %s[2] AnyTLS%s       tcp %s:%s\n' "$C_GRN" "$C_RESET" "$SERVER_IP" "$P_ANYTLS"
+    printf '      密码 %s   sni %s\n' "$ANY_PW" "$SNI"
+    printf '  %s[3] Snell v%s%s    udp %s:%s\n' "$C_GRN" "$SNELL_VER" "$C_RESET" "$SERVER_IP" "$P_SNELL"
+    printf '      psk  %s   混淆 %s\n' "$SNELL_PSK" "$SNELL_OBFS"
+    printf '  %s[4] Hysteria2%s    udp %s:%s\n' "$C_GRN" "$C_RESET" "$SERVER_IP" "$P_HY2"
+    printf '      密码 %s   混淆 salamander/%s\n' "$HY2_PW" "$HY2_OBFS_PW"
+    ui_rule
+    if [ "$SUB_ON" = 1 ]; then
+        printf '  %s订阅%s %s\n' "$C_CYAN" "$C_RESET" "$(sub_url)"
     else
-        echo " 订阅链接: $(sub_url)"
-        echo " 订阅目录: $SUB/$TOKEN/"
+        printf '  %s订阅%s 文件目录 %s/%s/\n' "$C_CYAN" "$C_RESET" "$SUB" "$TOKEN"
     fi
-    echo "============================================================"
+    printf '  %s提示%s snell 客户端填 version=%s；hy2 需填 obfs 密码\n' "$C_DIM" "$C_RESET" "$SNELL_CV"
 }
 
 do_status() {
@@ -688,49 +700,264 @@ do_uninstall() {
 #------------------------------------------------------------------------------
 usage() {
     cat <<'EOF'
-用法: sh sb.sh <命令> [参数]
-  install  安装/重装    --port 20000 --ip 1.2.3.4 --sni www.bing.com
-                        --snell-ver 5|6 --snell-obfs http|none --uuid <uuid> --no-sub|--sub --new-cert
-  info     显示节点与订阅
-  port N   只改第一协议端口（其余自动 +1 连续）
-  sub      重新生成订阅
-  res      重启     st 状态     ups 升级内核     del 卸载
-  --dry-run 只生成并校验配置，不动服务
+用法: sb            直接进面板（推荐）
+      sb install --port 20000 [--ip 1.2.3.4] [--sni www.bing.com]
+                            [--snell-ver 5|6] [--snell-obfs http|none]
+                            [--uuid <uuid>] [--no-sub|--sub] [--new-cert]
+      sb info      节点与订阅        sb port 30000  只改起始端口
+      sb sub       重建订阅          sb res         重启
+      sb st        运行状态          sb ups         升级内核
+      sb del       卸载              sb check       校验配置
+      sb update    更新脚本自身      sb --dry-run   只生成并校验配置
 EOF
 }
 
-menu() {
+#------------------------------------------------------------------------------
+# 管理面板
+#------------------------------------------------------------------------------
+ui_clear() { [ -t 1 ] || return 0; clear 2>/dev/null || printf '\033[H\033[2J\033[3J'; }
+
+ui_rule() { printf '  %s────────────────────────────────────────────────%s\n' "$C_DIM" "$C_RESET"; }
+
+svc_state() { # $1=名字 -> run|stop
+    if has_openrc; then
+        if rc-service "sb-$1" status >/dev/null 2>&1; then echo run; else echo stop; fi
+    else
+        _f="$RUN/sb-$1.pid"
+        if [ -f "$_f" ] && kill -0 "$(cat "$_f")" 2>/dev/null; then echo run; else echo stop; fi
+    fi
+}
+
+pid_of() { [ -f "$RUN/sb-$1.pid" ] && cat "$RUN/sb-$1.pid" 2>/dev/null; }
+
+dot() { # $1=run|stop
+    if [ "$1" = run ]; then printf '%s●%s 运行' "$C_GRN" "$C_RESET"
+    else printf '%s○%s 停止' "$C_RED" "$C_RESET"; fi
+}
+
+ui_header() {
+    ui_clear
+    printf '%s' "$C_CYAN"
+    cat <<'BANNER'
+   ____  ____        VLESS-XHTTP · AnyTLS
+  / ___|| __ )       Snell       · Hysteria2
+  \___ \|  _ \
+   ___) | |_) |
+  |____/|____/
+BANNER
+    printf '%s\n' "$C_RESET"
+    printf '  %s四协议面板 v%s%s     %s64MB 起 · 无 swap%s\n' \
+        "$C_GRN" "$SCRIPT_VER" "$C_RESET" "$C_DIM" "$C_RESET"
+    ui_rule
+
+    _os="Linux"
+    [ -f /etc/os-release ] && _os=$(. /etc/os-release 2>/dev/null; printf '%s' "${PRETTY_NAME:-Linux}")
+    _mode="nohup"
+    has_openrc && _mode="openrc"
+    printf '  %s系统%s %s    %s内存%s %sMB    %s模式%s %s\n' \
+        "$C_DIM" "$C_RESET" "$_os" "$C_DIM" "$C_RESET" "$(mem_mb)" "$C_DIM" "$C_RESET" "$_mode"
+
+    if [ -x "$BIN/sing-box" ]; then
+        _sv=$("$BIN/sing-box" version 2>/dev/null | head -n1 | awk '{print $3}')
+        _xv=$("$BIN/xray" version 2>/dev/null | head -n1 | awk '{print $2}')
+        printf '  %s内核%s sing-box %s · Xray %s\n' "$C_DIM" "$C_RESET" "${_sv:-?}" "${_xv:-?}"
+    else
+        printf '  %s内核%s 未安装\n' "$C_DIM" "$C_RESET"
+    fi
+
+    if [ -f "$ENVF" ]; then
+        load_state
+        printf '  %s服务%s sing-box %s   xray %s   订阅 %s\n' \
+            "$C_DIM" "$C_RESET" "$(dot "$(svc_state sing-box)")" \
+            "$(dot "$(svc_state xray)")" "$(dot "$(svc_state sub)")"
+        printf '  %s节点%s xhttp %s · anytls %s · snell %s · hy2 %s · 订阅 %s\n' \
+            "$C_DIM" "$C_RESET" "$P_XHTTP" "$P_ANYTLS" "$P_SNELL" "$P_HY2" "$P_SUB"
+    else
+        printf '  %s服务%s 未安装，选 %s[1]%s 开始\n' "$C_DIM" "$C_RESET" "$C_GRN" "$C_RESET"
+    fi
+    ui_rule
+}
+
+ui_menu() {
+    printf '\n  %s【节点】%s\n' "$C_CYAN" "$C_RESET"
+    printf '    %s[1]%s 一键安装 / 重装      %s[2]%s 查看节点与订阅\n' "$C_GRN" "$C_RESET" "$C_GRN" "$C_RESET"
+    printf '    %s[3]%s 修改起始端口         %s[4]%s 重新生成订阅\n' "$C_GRN" "$C_RESET" "$C_GRN" "$C_RESET"
+    printf '  %s【服务】%s\n' "$C_CYAN" "$C_RESET"
+    printf '    %s[5]%s 重启服务             %s[6]%s 停止服务\n' "$C_GRN" "$C_RESET" "$C_GRN" "$C_RESET"
+    printf '    %s[7]%s 运行状态             %s[8]%s 查看日志\n' "$C_GRN" "$C_RESET" "$C_GRN" "$C_RESET"
+    printf '  %s【维护】%s\n' "$C_CYAN" "$C_RESET"
+    printf '    %s[9]%s 升级内核             %s[10]%s 检查配置\n' "$C_GRN" "$C_RESET" "$C_GRN" "$C_RESET"
+    printf '    %s[11]%s 更新脚本            %s[12]%s 卸载\n' "$C_GRN" "$C_RESET" "$C_RED" "$C_RESET"
+    printf '\n    %s[0]%s 退出\n' "$C_YEL" "$C_RESET"
+}
+
+p_install() { # $1=提示词
     load_state
-    echo "========== sb 四协议 =========="
-    echo " 1) 安装 / 重装"
-    echo " 2) 修改端口"
-    echo " 3) 查看节点与订阅"
-    echo " 4) 重启服务"
-    echo " 5) 运行状态"
-    echo " 6) 重新生成订阅"
-    echo " 7) 升级内核"
-    echo " 8) 卸载"
-    echo " 0) 退出"
-    echo "==============================="
-    printf '选择: '
-    read -r _c || exit 0
-    case "$_c" in
-        1) printf '起始端口 [%s]: ' "${P_XHTTP:-$DEF_PORT}"; read -r _p; P_ARG="$_p"; do_install ;;
-        2) printf '起始端口: '; read -r _p; P_ARG="$_p"; do_install ;;
-        3) print_info ;;
-        4) stop_all; start_all; do_status ;;
-        5) do_status ;;
-        6) load_state; SERVER_IP=""; detect_ip; save_state; build_subs; sub_hint ;;
-        7) FORCE=1; do_install ;;
-        8) do_uninstall ;;
-        *) exit 0 ;;
+    printf '\n  %s（回车沿用 %s，其余端口自动 +1）: ' "${1:-起始端口}" "${P_XHTTP:-20000}"
+    read -r _p || return 0
+    [ -n "$_p" ] && P_ARG="$_p"
+    echo
+    do_install
+}
+
+p_view() {
+    [ -f "$ENVF" ] || { warn "还没安装，先选 [1]"; return 0; }
+    echo
+    print_info
+    echo
+    printf '  订阅文件 %s\n' "$SUB/$TOKEN/"
+    ls -1 "$SUB/$TOKEN" 2>/dev/null | sed 's/^/    /'
+}
+
+p_sub() {
+    [ -f "$ENVF" ] || { warn "还没安装，先选 [1]"; return 0; }
+    load_state
+    SERVER_IP=""
+    detect_ip
+    save_state
+    build_subs
+    echo
+    sub_hint
+    ok "订阅已重建（IP: $SERVER_IP）"
+}
+
+p_restart() {
+    [ -f "$ENVF" ] || { warn "还没安装，先选 [1]"; return 0; }
+    load_state
+    echo
+    stop_all
+    start_all
+    ok "已重启"
+    do_status
+}
+
+p_stop() {
+    [ -f "$ENVF" ] || { warn "还没安装，先选 [1]"; return 0; }
+    load_state
+    echo
+    stop_all
+    ok "已停止"
+}
+
+p_status() {
+    [ -f "$ENVF" ] || { warn "还没安装，先选 [1]"; return 0; }
+    load_state
+    echo
+    printf '  %-12s %s\n' "sb-sing-box" "$(dot "$(svc_state sing-box)")"
+    printf '  %-12s %s\n' "sb-xray" "$(dot "$(svc_state xray)")"
+    printf '  %-12s %s\n' "sb-sub" "$(dot "$(svc_state sub)")"
+    echo
+    for _n in sing-box xray; do
+        _pid=$(pid_of "$_n")
+        [ -n "$_pid" ] || continue
+        _rss=$(awk '/RssAnon/{printf "%d", $2/1024}' "/proc/$_pid/status" 2>/dev/null)
+        [ -n "$_rss" ] && printf '  %-12s pid %-7s 匿名内存 %s MB\n' "$_n" "$_pid" "$_rss"
+    done
+    echo
+    if have ss; then
+        ss -lntup 2>/dev/null | grep -E ":$P_XHTTP |:$P_ANYTLS |:$P_SNELL |:$P_HY2 |:$P_SUB " | sed 's/^/  /'
+    fi
+    echo
+    printf '  端口 xhttp %s/tcp · anytls %s/tcp · snell %s/udp · hy2 %s/udp · 订阅 %s/tcp\n' \
+        "$P_XHTTP" "$P_ANYTLS" "$P_SNELL" "$P_HY2" "$P_SUB"
+}
+
+p_log() {
+    echo
+    for _n in sing-box xray; do
+        printf '  %s%s%s %s\n' "$C_DIM" "$_n" "$C_RESET" "$LOG/$_n.log"
+        if [ -f "$LOG/$_n.log" ]; then
+            tail -n 15 "$LOG/$_n.log" | sed 's/^/  /'
+        else
+            printf '    （还没有日志）\n'
+        fi
+        echo
+    done
+}
+
+p_upgrade() {
+    [ -f "$ENVF" ] || { warn "还没安装，先选 [1]"; return 0; }
+    _v=$(latest_tag SagerNet/sing-box)
+    _x=$(latest_tag XTLS/Xray-core)
+    [ -n "$_v" ] && SB_VER="$_v"
+    [ -n "$_x" ] && XR_VER="$_x"
+    echo
+    msg "目标版本 sing-box $SB_VER · Xray $XR_VER"
+    FORCE=1
+    do_install
+}
+
+p_check() {
+    [ -x "$BIN/sing-box" ] || { warn "内核未安装"; return 0; }
+    echo
+    if "$BIN/sing-box" check -c "$BOX_ETC/config.json" >/dev/null 2>&1; then
+        ok "sing-box 配置正常"
+    else
+        "$BIN/sing-box" check -c "$BOX_ETC/config.json" 2>&1 | tail -n 3 | sed 's/^/  /'
+    fi
+    if "$BIN/xray" -test -c "$XRAY_ETC/config.json" >/dev/null 2>&1; then
+        ok "Xray 配置正常"
+    else
+        "$BIN/xray" -test -c "$XRAY_ETC/config.json" 2>&1 | tail -n 3 | sed 's/^/  /'
+    fi
+}
+
+p_update() {
+    echo
+    msg "从 $SELF_URL 拉取最新脚本"
+    _t=$(mktemp)
+    if fetch "$SELF_URL" "$_t" && sh -n "$_t" 2>/dev/null && grep -q 'SCRIPT_VER=' "$_t" 2>/dev/null; then
+        cp -f "$_t" "$BIN/sb" && chmod 0755 "$BIN/sb"
+        rm -f "$_t"
+        ok "已更新，重新执行 sb 生效"
+    else
+        rm -f "$_t"
+        warn "更新失败（网络不通或文件异常）"
+    fi
+}
+
+p_uninstall() {
+    printf '\n  确认卸载？配置、证书、密钥都会删除 [y/N]: '
+    read -r _y || return 0
+    case "$_y" in
+        y|Y) echo; do_uninstall ;;
+        *)   warn "已取消" ;;
     esac
+}
+
+panel() {
+    load_state
+    while :; do
+        ui_header
+        ui_menu
+        printf '\n  请输入选项 [0-12]: '
+        read -r _c || exit 0
+        case "$_c" in
+            1)  p_install "起始端口" ;;
+            2)  p_view ;;
+            3)  p_install "新的起始端口" ;;
+            4)  p_sub ;;
+            5)  p_restart ;;
+            6)  p_stop ;;
+            7)  p_status ;;
+            8)  p_log ;;
+            9)  p_upgrade ;;
+            10) p_check ;;
+            11) p_update ;;
+            12) p_uninstall ;;
+            0)  printf '\n  已退出\n'; exit 0 ;;
+            *)  warn "无效输入，请输入 0-12" ;;
+        esac
+        printf '\n  按回车返回主菜单...'
+        read -r _x || exit 0
+        printf '\n' 
+    done
 }
 
 #------------------------------------------------------------------------------
 # 入口
 #------------------------------------------------------------------------------
-cmd="${1:-menu}"
+cmd="${1:-panel}"
 [ $# -gt 0 ] && shift
 
 while [ $# -gt 0 ]; do
@@ -763,12 +990,14 @@ case "$cmd" in
     start)     load_state; start_all; do_status ;;
     stop)      load_state; stop_all; msg stopped ;;
     st|status) load_state; do_status ;;
+    check)     p_check ;;
+    update)    p_update ;;
     ups|upgrade)
         _v=$(latest_tag SagerNet/sing-box); [ -n "$_v" ] && SB_VER="$_v"
         _x=$(latest_tag XTLS/Xray-core);    [ -n "$_x" ] && XR_VER="$_x"
         msg "目标版本: sing-box $SB_VER / Xray $XR_VER"
         FORCE=1; do_install ;;
     del|uninstall) do_uninstall ;;
-    menu|"")   menu ;;
+    panel|menu|"")   panel ;;
     *)         usage ;;
 esac
