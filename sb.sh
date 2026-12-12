@@ -1,6 +1,6 @@
 #!/bin/sh
 #==============================================================================
-#  sb 协议面板  v3.8   ·   3/4 协议可选（Alpine 64MB 可跑 3 协议）
+#  sb 协议面板  v3.9   ·   3/4 协议可选（Alpine 64MB 可跑 3 协议）
 #  VLESS-XHTTP(Xray) + AnyTLS + Snell + Hysteria2(sing-box)
 #
 #  安装（一行，装完直接进面板）：
@@ -18,7 +18,7 @@
 #==============================================================================
 set -u
 
-SCRIPT_VER="3.8"
+SCRIPT_VER="3.9"
 SELF_URL="${SB_SELF_URL:-https://raw.githubusercontent.com/peter1629/sb/main/sb.sh}"
 
 if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then
@@ -724,10 +724,11 @@ EOF
   - {name: $APP-hy2, type: hysteria2, server: $SERVER_IP, port: $P_HY2, password: \"$HY2_PW\", sni: $SNI, skip-cert-verify: true, obfs: salamander, obfs-password: \"$HY2_OBFS_PW\"}
   - {name: $APP-snell, type: snell, server: $SERVER_IP, port: $P_SNELL, psk: \"$SNELL_PSK\", version: $SNELL_CV$_sobs_m}"
 
+    _gname="🛡️故障切换"
     if [ "$PROTO" = 4 ]; then
-        _gp="  - {name: $APP, type: select, proxies: [$APP-xhttp, $APP-anytls, $APP-hy2, $APP-snell]}"
+        _gpx="[$APP-xhttp, $APP-anytls, $APP-hy2, $APP-snell]"
     else
-        _gp="  - {name: $APP, type: select, proxies: [$APP-anytls, $APP-hy2, $APP-snell]}"
+        _gpx="[$APP-anytls, $APP-hy2, $APP-snell]"
     fi
 
     cat > "$_d/mihomo.yaml" <<EOF
@@ -735,11 +736,17 @@ EOF
 proxies:
 $_px
 proxy-groups:
-$_gp
+  - name: $_gname
+    type: fallback
+    url: http://www.gstatic.com/generate_204
+    interval: 300
+    tolerance: 50
+    proxies: $_gpx
 EOF
 
     cat > "$_d/clash.yaml" <<EOF
 # sb clash / mihomo 订阅（${PROTO} 协议）
+# 国内直连，国外走节点；只有一个分组：故障切换
 mixed-port: 7890
 allow-lan: false
 mode: rule
@@ -748,9 +755,17 @@ external-controller: 127.0.0.1:9090
 proxies:
 $_px
 proxy-groups:
-$_gp
+  - name: $_gname
+    type: fallback
+    url: http://www.gstatic.com/generate_204
+    interval: 300
+    tolerance: 50
+    proxies: $_gpx
 rules:
-  - MATCH,$APP
+  - DOMAIN-SUFFIX,cn,DIRECT
+  - DOMAIN-KEYWORD,-cn,DIRECT
+  - GEOIP,CN,DIRECT
+  - MATCH,$_gname
 EOF
 
     cat > "$_d/singbox.json" <<EOF
@@ -1378,7 +1393,15 @@ case "$cmd" in
     install)   do_install ;;
     info|list) print_info ;;
     port)      [ -f "$ENVF" ] || die "还没安装"; load_state; [ -n "$P_ARG" ] || die "用法: sb port 20000"; do_install ;;
-    sub)       [ -f "$ENVF" ] || die "还没安装"; load_state; SERVER_IP=""; detect_ip; save_state; build_subs; sub_hint
+    sub)       [ -f "$ENVF" ] || die "还没安装"
+               load_state
+               ensure_sub_server
+               SERVER_IP=""
+               detect_ip
+               save_state
+               build_subs
+               if [ "$SUB_ON" = 1 ] && ! svc_alive sub; then svc_start sub; fi
+               sub_hint
                sub_selftest && ok "订阅自测通过" || warn "订阅自测失败：$P_SUB 端口没响应" ;;
     res|restart) [ -f "$ENVF" ] || die "还没安装"; load_state; stop_all; start_all; do_status ;;
     start|boot) load_state; start_all; do_status ;;
